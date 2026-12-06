@@ -1,0 +1,8 @@
+build/
+dist/
+Dumps/
+*.cfg
+*.LOG
+*.log
+__pycache__/
+tools/re/*.pkl
