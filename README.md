@@ -7,11 +7,10 @@
 ![Platform](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0078d4)
 ![Protocol](https://img.shields.io/badge/protocol-KW1281%20K--line-8a2be2)
 ![Cable](https://img.shields.io/badge/cable-USB%20KKL%20(FTDI)-orange)
-![Formulas](https://img.shields.io/badge/formulas%20verified-256%20types%20%C3%97%2065%2C536-2ea44f)
 ![Install](https://img.shields.io/badge/install-nothing-blue)
 ![Status](https://img.shields.io/badge/status-first%20release%2C%20car%20testing-yellow)
 
-**by [Forbes Automotive](https://github.com/Forbes-Automotive)** · a Windows rewrite of **VDS-PRO** (Glindemann Marketingservice, 1998)
+**by [Forbes Automotive](https://github.com/Forbes-Automotive)** · modelled on **VDS-PRO** (Glindemann Marketingservice, 1998)
 
 </div>
 
@@ -23,92 +22,75 @@ VDS-PRO was a DOS diagnostic program for VW and Audi control units that talk **K
 ECUs, gearboxes, ABS, airbags, clusters, comfort and window modules from the 1990s and early 2000s. It still works,
 but only on a PC with a **real serial port, booted into real DOS**. That's close to impossible to set up now.
 
-VDS-USB is the same tool rebuilt as a single Windows `.exe` for a cheap **USB K-line cable**:
+VDS-USB is a new Windows program that works the same way, as a single `.exe` for a cheap **USB K-line cable**:
 
 | | VDS-PRO (DOS) | VDS-USB |
 |---|---|---|
-| Runs on | MS-DOS only (refuses to start under Windows) | Windows 10 / 11 |
-| Interface | 8250/16550 UART at COM1–4, driven register by register | Any COM port, including USB "KKL" cables |
+| Runs on | MS-DOS only | Windows 10 / 11 |
+| Interface | A built-in COM1–4 serial port | Any COM port, including USB "KKL" cables |
 | Functions | 00–27 | The same 00–27, plus memory dumps and a raw-block tool |
-| Measured values | 256-entry formula table | **The same table**, checked against the original code for every input |
+| Measured values | Decoded with units | Decoded with the same units and layout |
 | Settings | `VD.CFG` | The same keys. An old `VD.CFG` is read on first start |
 | Install | Boot floppy, `VAG.BAT` | Copy one `.exe` |
 
-> **VDS-PRO's own program is not in this repo.** It was taken apart to rebuild it. Nothing from it is shipped except
-> the menu texts, the protocol behaviour and the measured-value formulas, which this program needs to show the same results.
+> VDS-PRO was the guide and example for this program: its functions, numbering, settings and screen layout. VDS-USB
+> is written from scratch for Windows, and VDS-PRO itself is not included.
 
 ---
 
-## Why It Had To Be A Rewrite
+## Why Not Just Use A USB Adapter?
 
-The obvious fix for an old serial-port tool is a USB-serial adapter. That doesn't work here, and the reason is in the
-code. VDS-PRO never asks DOS or the BIOS for the serial port. It drives the PC hardware directly:
+That's the first thing to try with an old serial-port tool, and with VDS-PRO it doesn't work. Like many DOS
+diagnostic programs of its time, it talks to the PC's serial chip directly instead of going through DOS. It also uses
+the PC's own timer to send the slow 5-baud "wake-up" that starts every KW1281 conversation. That needs a COM port
+built into the motherboard and a PC booted into DOS. A USB adapter has neither, and Windows doesn't let programs
+reach the hardware that way.
 
-| What It Touches | Where In `VDC_E.EXE` | What It Does |
-|---|---|---|
-| The UART chip | Segment `12c1`; port addresses held at `DS:0FD0`–`0FE2` (base +0 … +6) | Reads and writes the data, IER, IIR, LCR, MCR, LSR and MSR registers with `in`/`out` |
-| The interrupt controller | `12c1:0001` (handler), `12c1:0612` (open) | Hooks IRQ 3/4 through the 8259 PIC at ports `20h`/`21h` and `A0h`/`A1h` |
-| The PC timer chip | Segment `125d` | Reprograms the 8253 (ports `40h`/`43h`) for microsecond timing. On each tick it toggles the UART's **BREAK** bit to send the 5-baud wake-up address |
-| Echo and complement checks | `12c1:0030`, `12c1:0161` | Reads back every byte it sends and checks the module's complement |
-| Line setup | `12c1:07be` | MCR = `0x0A`: RTS on, DTR off, OUT2 on |
-
-A USB adapter has no 8250 at an I/O address, and Windows doesn't let programs run `in`/`out` anyway. So the bottom
-layer was rewritten on the Windows serial API (`src/KLine.cs`): BREAK on/off for the 5-baud bits, and ordinary reads
-and writes for the rest. Everything above it, meaning the protocol, the functions and the formulas, was rebuilt from the binary.
+VDS-USB does the same job through the normal Windows serial driver. The 5-baud wake-up is sent by switching the line's
+break signal on and off with millisecond timing, and everything after that is ordinary reads and writes. That works
+with any USB K-line cable, on any Windows 10 or 11 PC.
 
 ---
 
-## What Came Across From The Original
+## Functions
 
-### Commands
-
-These are the block titles in VDS-PRO's command builder (segment `10c2`), with the same data layouts:
-
-| Function | Block Sent | Answer |
+| No. | Function | What It Does |
 |---|---|---|
-| Keep-alive | `09` | `09` |
-| 01 Control unit ID | `00` | `F6` text blocks, then a coding block |
-| 02 Read faults / 05 Clear faults | `07` / `05` | `FC` (code hi, code lo, status) × n |
-| 03 Actuator test | `04 00` | `F5` actuator number |
-| 04 Basic settings / 08 Measured values | `28` / `29` + group (`11` / `12` for group 0) | `E7` / `F4` (type, a, b) × 4 |
-| 06 Close | `06` | none |
-| 07 Coding | `10` + coding (15 bit) + workshop code (17 bit) | New ID blocks |
-| 09 Single value | `08` + channel | value block |
-| 10 Adaptation read / test / save | `21` / `22` / `2A` + channel, value, WSC | `E6` |
-| 11 Login | `2B` + code + WSC | `09` accepted / `0A` refused |
-| 20, 25 RAM read | `01` + count + address | data |
-| 21, 22 ROM / EEPROM read | `03` + count + address | data |
-| 26 Serial EEPROM read | `19` + count + address | data |
-| 23 / 27 EEPROM write | `0C` / `1A` + 1 + address + value | `09` |
-| 24 User function | `1B` + 2 bytes | any |
+| 00 | Automatic test | Choose address `00` and Connect: every system is called in turn and its faults are read |
+| 01 | Control unit ID | Part number, component text, coding and workshop code |
+| 02 / 05 | Faults | Read stored faults (5-digit code, status, sporadic flag) / clear them |
+| 03 | Actuator test | Steps through the module's output tests |
+| 04 / 08 | Basic settings / measured values | Live groups 0–255, four values at a time |
+| 06 | Close | Ends the session |
+| 07 | Coding | Writes a new coding (short and long coding formats) |
+| 09 | Single value | Reads one channel |
+| 10 | Adaptation | Read, test and save adaptation channels |
+| 11 | Login | Sends a login code |
+| 20–27 | Memory | RAM, ROM and EEPROM read, EEPROM write, user function, cyclic RAM read |
+| **30** | **Memory dump** | Saves a ROM/EEPROM/RAM range to a `.bin` file (new) |
+| **31** | **Full module dump** | Everything the module will give, in one folder (new) |
+| **99** | **Raw block** | Send any command by hand (new) |
 
-The coding block in the ID is decoded the same way as VDS-PRO's `10c2:0001`. Both the 4-byte (7-bit coding) and the
-5-byte (15-bit coding) variants are handled, and coding is written back in the matching format.
+### Measured Values
 
-### Measured-Value Formulas
+Measured-value groups are decoded into real units, with the same rounding and layout that VDS-PRO users will
+recognise. More than 100 value types are covered, for example:
 
-VDS-PRO turns each (type, a, b) triple into text with one of ~100 small routines, picked from a 256-entry table at
-`DS:100C`. Types `01`–`4B` and `80`–`99` have formulas, and anything else prints as `nw.. mw..`. All of them were
-ported to `src/MeasuredValueFormulas.cs` with the same integer maths, clamps, rounding and print widths. For example:
+| Type | Shows |
+|---|---|
+| `01` | Engine speed: ` 820/min` |
+| `04` | Ignition timing: ` 6.0°v.OT` (BTDC) / `n.OT` (ATDC) |
+| `05` | Temperature: ` 87.5 °C` |
+| `0A` | `cold` / `warm` |
+| `10` | Switch states as bits: ` 10110001 ` |
+| `25` | Status texts: `idling`, `part load`, `ADP OK` |
 
-| Type | Formula | Shows |
-|---|---|---|
-| `01` | ((a·b + 25) / 50) · 10 | ` 820/min` |
-| `04` | (b − 127) · a / 10, sign picks BTDC/ATDC | ` 6.0°v.OT` |
-| `05` | a · (b − 100) / 10 | ` 87.5 °C` |
-| `0A` | b < a | `cold` / `warm` |
-| `10` | bits of b, masked by a | ` 10110001 ` |
-| `25` | key a·256 + b in a 421-entry status-text table inside the EXE | `idling`, `part load`, `ADP OK` |
-
-**How they were checked:** the original EXE was loaded into a 16-bit x86 emulator and every formula routine was run
-for all 65,536 (a, b) pairs. The C# port gives **identical text in all 256 × 65,536 cases**. A deliberately wrong
-constant was caught by the same test, which shows the check has teeth. The scripts are in [`tools/re`](tools/re).
+Unknown types are shown as their two raw bytes, and the raw block is always shown under the decoded values.
 
 ### Timings And Settings
 
 The KW1281 timings (`t_r0`, `t_r4`, `t_r6`, `t_rb`, `t_rbmax`, `t_rkmax` …), the baud-rate list, connect retries,
-display options and log options have the same names and meanings as in `VD.CFG`. The settings window shows VDS-PRO's
-own description next to each one.
+display options and log options use the same names and meanings as `VD.CFG`. The settings window describes each one.
 
 ---
 
@@ -116,8 +98,7 @@ own description next to each one.
 
 | Feature | Detail |
 |---|---|
-| All VDS-PRO functions | 01–11 and 20–27, numbered as in VDS-PRO and the VAG 1551/1552 testers |
-| 00 Automatic test | Choose address `00` and Connect: every system is called in turn and its faults are read |
+| All the usual functions | 00–11 and 20–27, numbered as in VDS-PRO and the VAG 1551/1552 testers |
 | Live measured values | Groups 0–255, four large value boxes, change group while running, raw bytes shown underneath |
 | **30 Memory dump** | ROM/EEPROM (`03`), serial EEPROM (`19`) or RAM (`01`), any range, chunked, with retry. Refused bytes are listed in a `.map` |
 | **31 Full module dump** | ID, coding, faults, groups 0–255, adaptation channels 1–99 and memory, saved in one folder with a `report.txt` |
@@ -245,25 +226,24 @@ Option bits in body modules (one-touch windows, comfort close, mirror fold and s
 
 | Path | What |
 |---|---|
-| [`src/KLine.cs`](src/KLine.cs) | The new bottom layer: 5-baud address by BREAK, echo handling, timed reads |
+| [`src/KLine.cs`](src/KLine.cs) | The cable layer: 5-baud wake-up, echo handling, timed reads |
 | [`src/Kw1281.cs`](src/Kw1281.cs) | KW1281 blocks, the wake-up sequence, every function's request and answer |
-| [`src/MeasuredValueFormulas.cs`](src/MeasuredValueFormulas.cs) | VDS-PRO's 256 measured-value formulas, verified |
+| [`src/MeasuredValueFormulas.cs`](src/MeasuredValueFormulas.cs) | Measured-value types and their units |
 | [`src/Dumper.cs`](src/Dumper.cs) | Memory dumps and the full module dump |
 | [`src/MainForm.cs`](src/MainForm.cs) | The window |
 | [`src/Worker.cs`](src/Worker.cs) | The background thread that owns the cable and sends keep-alives |
 | [`src/Config.cs`](src/Config.cs) | Settings in VD.CFG format |
 | [`src/Format.cs`](src/Format.cs), [`src/ProtocolLog.cs`](src/ProtocolLog.cs), [`src/Tables.cs`](src/Tables.cs), [`src/Timing.cs`](src/Timing.cs) | Text output, log file, menus, 1 ms timing |
-| [`tools/re`](tools/re) | The disassembly, emulator and verification scripts (bring your own `VDC_E.EXE`) |
 | [`build_exe.cmd`](build_exe.cmd) | Builds `dist\VDS-USB.exe` |
 
 ---
 
-## Not Ported (Yet)
+## Not Included (Yet)
 
 | VDS-PRO Feature | Why |
 |---|---|
 | Script language (`VD.SCR`: REPEAT, END, DELAYMS, EEPROM …) | Not needed for day-to-day use. The raw block tool (99) covers one-off commands |
-| 15 Readiness code | Its request hasn't been traced in the binary yet |
+| 15 Readiness code | Not added yet |
 | Help file `VD.HLP` | Compressed Turbo Vision help. The menus and settings carry the useful text instead |
 | "Measured" baud detection | Can't be done through a USB cable. The baud list is tried instead |
 | Measured-value curve interpolation | Only used when a module sends a curve with the value. The raw bytes are still shown |
@@ -274,15 +254,13 @@ Option bits in body modules (one-touch windows, comfort close, mirror fold and s
 
 | Project | Used For |
 |---|---|
-| **VDS-PRO** by Glindemann Marketingservice (1998) | The original program: functions, protocol handling, timings and measured-value formulas |
-| [Capstone](https://www.capstone-engine.org) | Disassembling the 16-bit DOS code |
-| [Unicorn](https://www.unicorn-engine.org) | Running the original formula routines to check the port against them |
+| **VDS-PRO** by Glindemann Marketingservice (1998) | The example this program follows: its functions, numbering, settings and screen layout |
+| [blafusel.de – KW1281](https://www.blafusel.de/obd/obd2_kw1281.html) | Florian Schäffer's write-up of the KW1281 protocol (German) |
 
 ## Related Reading
 
 | Link | What |
 |---|---|
-| [blafusel.de – KW1281](https://www.blafusel.de/obd/obd2_kw1281.html) | Florian Schäffer's write-up of the KW1281 protocol (German) |
 | [kw1281test](https://github.com/gmenounos/kw1281test) | Greg Menounos' command-line KW1281 tool, with cluster and immobiliser utilities |
 | [can2gauge](https://github.com/Forbes-Automotive/can2gauge) | Forbes Automotive gauge with K-line support |
 
@@ -295,4 +273,4 @@ Option bits in body modules (one-touch windows, comfort close, mirror fold and s
 
 | Version | Date | Changes |
 |---|---|---|
-| 1.0.0 | 2026-12-05 | First release. USB transport, all VDS-PRO functions, verified formulas, memory dump, full module dump, raw block |
+| 1.0.0 | 2026-12-05 | First release. USB K-line cables, all the usual functions, measured values, memory dump, full module dump, raw block |

@@ -1,4 +1,4 @@
-// VDS-PRO menu texts (taken from VDC_E.EXE string table, English build).
+// Address words and function menu (VDS-PRO / VAG 1551 numbering).
 namespace VdsUsb
 {
     static class Tables

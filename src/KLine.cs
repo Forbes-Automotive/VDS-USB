@@ -1,12 +1,9 @@
 // VDS-USB - K-line byte transport over any Windows COM port (USB "KKL" cable, FTDI/CH340/real UART).
 //
-// What the DOS original did (VDC_E.EXE, Borland C++ 1998):
-//   * programmed the 8250/16550 UART registers directly (base+0..6), hooked its IRQ via the 8259 PIC
-//   * sent the 5-baud address by toggling the BREAK bit of the line-control register from a
-//     reprogrammed timer interrupt (segment 125d), MCR = 0x0A (RTS on, DTR off)
-//   * compared every echoed byte with what it sent (segment 12c1)
-// None of that is possible on a USB adapter or under Windows. Here the same things are done through
-// the Win32 serial API: BREAK on/off for the 5-baud bits, normal reads/writes for everything else.
+// Old DOS K-line tools such as VDS-PRO drove the PC's serial chip directly, which only works with a
+// built-in COM port under DOS. Here everything goes through the Windows serial API: BREAK on/off
+// for the 5-baud address bits, normal reads and writes for everything else. Default modem lines
+// (RTS on, DTR off) suit common K-line interfaces.
 using System;
 using System.IO;
 using System.IO.Ports;

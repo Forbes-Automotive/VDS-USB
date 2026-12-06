@@ -1,6 +1,5 @@
 // VDS-USB - precise waits on Windows.
-// The DOS original reprogrammed the PC timer chip (ports 0x40/0x43) for microsecond timing.
-// On Windows we ask for a 1 ms scheduler tick and spin for the last couple of milliseconds.
+// Windows' default 15.6 ms tick is too coarse for KW1281 byte timing, so we ask for a 1 ms scheduler tick and spin for the last couple of milliseconds.
 using System;
 using System.Diagnostics;
 using System.Runtime.InteropServices;

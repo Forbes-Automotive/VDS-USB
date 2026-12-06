@@ -774,10 +774,10 @@ namespace VdsUsb
             get
             {
                 return "VDS-USB " + Version + "\r\n\r\n" +
-                    "Windows rewrite of VDS-PRO (Glindemann Marketingservice, 1998) for USB K-line cables.\r\n" +
-                    "Same functions, KW1281 commands, timings and measured-value formulas as VDC_E.EXE,\r\n" +
-                    "with the DOS UART/timer code replaced by the Windows serial API,\r\n" +
-                    "plus memory dumps to .bin for reverse engineering.";
+                    "KW1281 diagnostics for USB K-line cables, modelled on VDS-PRO\r\n" +
+                    "(Glindemann Marketingservice, 1998).\r\n\r\n" +
+                    "The same functions and numbering, on Windows,\r\n" +
+                    "plus memory dumps to .bin files.";
             }
         }
     }

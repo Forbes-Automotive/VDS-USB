@@ -2,7 +2,7 @@
 //
 // Block = [len][counter][title][data...][0x03]; len counts everything after itself.
 // Every byte except the final 0x03 is answered by the receiver with its complement.
-// Block titles sent are the ones found in VDS-PRO's command builder (VDC_E.EXE segment 10c2):
+// Block titles used:
 //   00 read ID   04 actuator test   05 clear faults   06 end   07 read faults   08 single value
 //   09 ACK   10 coding   11/12 basic setting / read group 0   1B user function
 //   21/22/2A adaptation read/test/save   28/29 basic setting / read group   2B login
@@ -206,7 +206,7 @@ namespace VdsUsb
             bool printable = true;
             foreach (byte x in b.Data) if (x < 0x20 || x > 0x7E) { printable = false; break; }
             if (printable) { id.Text.Add(Encoding.ASCII.GetString(b.Data)); return; }
-            // Coding block, decoded exactly like VDS-PRO 10c2:0001: data[0] skipped,
+            // Coding block: data[0] skipped,
             // 5 data bytes -> 15-bit coding (d1<<7 | d2>>1), 4 bytes -> 7-bit coding (d1>>1).
             byte[] d = b.Data;
             int i = 1;

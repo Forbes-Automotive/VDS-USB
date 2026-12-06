@@ -1,5 +1,5 @@
 // VDS-USB - settings, stored in the same "Key   Value" text format as the DOS VD.CFG.
-// Keys and defaults come from VDS-PRO (VDC_E.EXE string table + the shipped VD.CFG).
+// Keys and defaults match VDS-PRO's VD.CFG, so an old VD.CFG can be used.
 // German booleans JA/NEIN are kept so an old VD.CFG can be read as-is.
 using System;
 using System.Collections.Generic;

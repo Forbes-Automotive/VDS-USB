@@ -1,20 +1,13 @@
 ﻿// MeasuredValueFormulas.cs
-// Exact re-implementation of the VDS-PRO (VDC_E.EXE, 1998) KW1281 measured-value formula
-// routines in code segment 134a (dispatch table DS:100c, dispatcher 134a:34ef).
+// KW1281 measured values: type byte + two data bytes (a, b) -> display text.
+// Units, rounding and layout are kept the same as VDS-PRO, which this program is modelled on.
 // Inputs: a = 1st data byte, b = 2nd data byte of a measured value (both 0..255).
-// All arithmetic is 32-bit signed long in the original (Borland LDIV/LMOD truncate toward
-// zero, the same as C# '/' and '%' on long). Output = the text the DOS program sprintf()s
-// into the record's display field (record+0x106), with identical width and padding.
-// Verified exhaustively (all 256 x 256 a/b pairs for every routine) against the original
-// machine code run in an x86 emulator; FormatText8D against 30,000 random text blocks.
-// Not covered here: the dispatcher's optional curve interpolation (record+5 > 1 entries),
-// which replaces b by a value interpolated from a table before the formula runs.
+// All arithmetic is 32-bit signed integer, truncating toward zero (C# '/' and '%' on long),
+// printed with fixed field widths and padding.
+// Not covered: the optional curve interpolation some modules send with a value.
 // C# 5 compatible (.NET Framework 4 csc).
 //
-// Notes on characters: the DOS strings use cp437 0xF8 for the degree sign; it is written
-// here as the escape ° (Unicode degree sign). "<°" (shown as "<°") is printed
-// literally by the DOS program as its angle unit (types 0x03, 0x09, 0x84).
-// The source file is pure ASCII in all string literals, so the file encoding does not matter.
+// Characters: ° is the degree sign; "<°" is the angle unit (types 0x03, 0x09, 0x84).
 // "v.OT" = "vor OT" = before TDC (BTDC); "n.OT" = "nach OT" = after TDC (ATDC).
 // "°KW" = "Grad Kurbelwelle" = crank-angle degrees. "Mon" = months. "WSC" = workshop code.
 using System;
@@ -25,8 +18,8 @@ namespace VdsUsb
 {
     public static class MeasuredValueFormulas
     {
-        // Returns the display text exactly as the DOS program would print it, for type t and data bytes a,b.
-        // Types 0x00 and 0x3F do nothing in the original (field keeps its previous text): "" is returned.
+        // Returns the display text for type t and data bytes a, b.
+        // Types 0x00 and 0x3F show nothing: "" is returned.
         // Type 0x8D needs the raw text bytes of the block, see FormatText8D(); Format() returns a blank field.
         public static string Format(byte t, byte a, byte b)
         {
@@ -35,405 +28,404 @@ namespace VdsUsb
             long v;
             switch (t)
             {
-                case 0x00: // 0x00 @134a:028c  no-op (retf only), field unchanged
+                case 0x00: // 0x00  shows nothing
                     return "";
-                case 0x01: // 0x01 @134a:028d  engine speed: v = ((a*b+25)/50)*10 = a*b/5 rounded to 10, max 9999 -> /min
+                case 0x01: // 0x01  engine speed: v = ((a*b+25)/50)*10 = a*b/5 rounded to 10, max 9999 -> /min
                     v = D(A * B + 25, 50) * 10;
                     if (v > 9999) v = 9999;
                     return P(" %4ld/min ", v);
-                case 0x02: // 0x02 @134a:0304  v = a*b/500 -> %
+                case 0x02: // 0x02  v = a*b/500 -> %
                     v = D(A * B, 500);
                     return P("  %3ld %%   ", v);
-                case 0x03: // 0x03 @134a:033e  v = a*b/500 -> angle "<°"
+                case 0x03: // 0x03  v = a*b/500 -> angle "<°"
                     v = D(A * B, 500);
                     return P("  %3ld <\u00B0  ", v);
-                case 0x04: // 0x04 @134a:0378  v = (b-127)*a/10 tenths, clamp -999..999; v<0 -> |v| "v.OT" (BTDC) else "n.OT" (ATDC)
+                case 0x04: // 0x04  v = (b-127)*a/10 tenths, clamp -999..999; v<0 -> |v| "v.OT" (BTDC) else "n.OT" (ATDC)
                     v = D((B - 127) * A, 10);
                     if (v > 999) v = 999;
                     if (v < -999) v = -999;
                     if (v < 0) return P("%2ld.%01ld\u00B0v.OT ", D(-v, 10), M(-v, 10));
                     return P("%2ld.%01ld\u00B0n.OT ", D(v, 10), M(v, 10));
-                case 0x05: // 0x05 @134a:0468  temperature: v = a*(b-100) tenths °C, clamp -999..9999
+                case 0x05: // 0x05  temperature: v = a*(b-100) tenths °C, clamp -999..9999
                     v = A * (B - 100);
                     if (v > 9999) v = 9999;
                     if (v < -999) v = -999;
                     if (v < 0) return P(" %c%2ld.%01ld \u00B0C ", Sg(v), D(Abs(v), 10), M(Abs(v), 10));
                     return P(" %3ld.%01ld \u00B0C ", D(v, 10), M(v, 10));
-                case 0x06: // 0x06 @134a:0575  voltage: v = a*b/100 tenths -> V
+                case 0x06: // 0x06  voltage: v = a*b/100 tenths -> V
                     v = D(A * B, 100);
                     return P(" %2ld.%01ld V   ", D(v, 10), M(v, 10));
-                case 0x07: // 0x07 @134a:05d9  speed: v = a*b/100 -> km/h
+                case 0x07: // 0x07  speed: v = a*b/100 -> km/h
                     v = D(A * B, 100);
                     return P(" %3ld km/h ", v);
-                case 0x08: // 0x08 @134a:0612  v = a*b/10, no unit
+                case 0x08: // 0x08  v = a*b/10, no unit
                     v = D(A * B, 10);
                     return P("  %4ld    ", v);
-                case 0x09: // 0x09 @134a:064b  angle: v = (b-127)*a/5 tenths, signed -> "<°"
+                case 0x09: // 0x09  angle: v = (b-127)*a/5 tenths, signed -> "<°"
                     v = D((B - 127) * A, 5);
                     return P("%c%3ld.%01ld <\u00B0 ", Sg(v), D(Abs(v), 10), M(Abs(v), 10));
-                case 0x0A: // 0x0A @134a:06da  b < a -> "cold" else "warm" (strings DS:6049 / DS:603e)
+                case 0x0A: // 0x0A  b < a -> "cold" else "warm"
                     if (B < A) return "   cold   ";
                     return "   warm   ";
-                case 0x0B: // 0x0B @134a:0719  factor: v = (b-128)*a/100 + 100 hundredths, clamp -999..999 -> sign + x.xx
+                case 0x0B: // 0x0B  factor: v = (b-128)*a/100 + 100 hundredths, clamp -999..999 -> sign + x.xx
                     v = D((B - 128) * A, 100) + 100;
                     if (v > 999) v = 999;
                     if (v < -999) v = -999;
                     return P("  %c%1ld.%02ld   ", Sg(v), D(Abs(v), 100), M(Abs(v), 100));
-                case 0x0C: // 0x0C @134a:07e8  resistance: v = a*b/100 tenths -> Ohm
+                case 0x0C: // 0x0C  resistance: v = a*b/100 tenths -> Ohm
                     v = D(A * B, 100);
                     return P(" %2ld.%01ld Ohm ", D(v, 10), M(v, 10));
-                case 0x0D: // 0x0D @134a:084c  distance: v = (b-127)*a/100 tenths, signed -> mm
+                case 0x0D: // 0x0D  distance: v = (b-127)*a/100 tenths, signed -> mm
                     v = D((B - 127) * A, 100);
                     return P(" %c%2ld.%01ld mm ", Sg(v), D(Abs(v), 10), M(Abs(v), 10));
-                case 0x0E: // 0x0E @134a:08db  pressure: v = a*b/200 -> bar
+                case 0x0E: // 0x0E  pressure: v = a*b/200 -> bar
                     v = D(A * B, 200);
                     return P(" %3ld bar  ", v);
-                case 0x0F: // 0x0F @134a:0915  time: v = a*b/10 tenths -> ms
+                case 0x0F: // 0x0F  time: v = a*b/10 tenths -> ms
                     v = D(A * B, 10);
                     return P(" %3ld.%01ld ms ", D(v, 10), M(v, 10));
-                case 0x10: // 0x10 @134a:0979  bit display: for bit 7..0, a=mask (' ' if not valid), b=value ('1'/'0')
+                case 0x10: // 0x10  bit display: for bit 7..0, a=mask (' ' if not valid), b=value ('1'/'0')
                     return Bits(a, b);
-                case 0x11: // 0x11 @134a:09fc  two ASCII chars a,b (non-printable -> ' ')
+                case 0x11: // 0x11  two ASCII chars a,b (non-printable -> ' ')
                     return "    " + Printable(a) + Printable(b) + "    ";
-                case 0x12: // 0x12 @134a:0a86  pressure: v = a*b/25 -> mbar
+                case 0x12: // 0x12  pressure: v = a*b/25 -> mbar
                     v = D(A * B, 25);
                     return P("%4ld mbar ", v);
-                case 0x13: // 0x13 @134a:0abf  volume: v = a*b/100 -> l
+                case 0x13: // 0x13  volume: v = a*b/100 -> l
                     v = D(A * B, 100);
                     return P("  %3ld l   ", v);
-                case 0x14: // 0x14 @134a:0af8  v = (b-128)*a*10/128 tenths, signed -> %
+                case 0x14: // 0x14  v = (b-128)*a*10/128 tenths, signed -> %
                     v = D((B - 128) * A * 10, 128);
                     return P(" %c%3ld.%01ld %% ", Sg(v), D(Abs(v), 10), M(Abs(v), 10));
-                case 0x15: // 0x15 @134a:0b96  voltage: v = a*b thousandths -> V
+                case 0x15: // 0x15  voltage: v = a*b thousandths -> V
                     v = A * B;
                     return P(" %2ld.%03ld V ", D(v, 1000), M(v, 1000));
-                case 0x16: // 0x16 @134a:0bf1  time: v = a*b/10 hundredths -> ms
+                case 0x16: // 0x16  time: v = a*b/10 hundredths -> ms
                     v = D(A * B, 10);
                     return P(" %2ld.%02ld ms ", D(v, 100), M(v, 100));
-                case 0x17: // 0x17 @134a:0c55  v = a*b/256 -> %
+                case 0x17: // 0x17  v = a*b/256 -> %
                     v = D(A * B, 256);
                     return P("  %3ld %%   ", v);
-                case 0x18: // 0x18 @134a:0c8f  current: v = a*b thousandths -> A
+                case 0x18: // 0x18  current: v = a*b thousandths -> A
                     v = A * B;
                     return P(" %2ld.%03ld A ", D(v, 1000), M(v, 1000));
-                case 0x19: // 0x19 @134a:0cea  air mass: v = (b*256+a)/18 tenths -> g/s
+                case 0x19: // 0x19  air mass: v = (b*256+a)/18 tenths -> g/s
                     v = D((B << 8) + A, 18);
                     return P("%3ld.%01ld g/s ", D(v, 10), M(v, 10));
-                case 0x1A: // 0x1A @134a:0d50  temperature: v = b-a, signed -> °C
+                case 0x1A: // 0x1A  temperature: v = b-a, signed -> °C
                     v = B - A;
                     return P(" %c%3ld \u00B0C  ", Sg(v), Abs(v));
-                case 0x1B: // 0x1B @134a:0da1  v = (b-128)*a/10 tenths, clamp -999..999; v<0 -> |v| "n.OT" (ATDC) else "v.OT" (BTDC)
+                case 0x1B: // 0x1B  v = (b-128)*a/10 tenths, clamp -999..999; v<0 -> |v| "n.OT" (ATDC) else "v.OT" (BTDC)
                     v = D((B - 128) * A, 10);
                     if (v > 999) v = 999;
                     if (v < -999) v = -999;
                     if (v < 0) return P("%2ld.%01ld\u00B0n.OT ", D(-v, 10), M(-v, 10));
                     return P("%2ld.%01ld\u00B0v.OT ", D(v, 10), M(v, 10));
-                case 0x1C: // 0x1C @134a:0e91  v = b-a, signed, no unit
+                case 0x1C: // 0x1C  v = b-a, signed, no unit
                     v = B - A;
                     return P("  %c%3ld    ", Sg(v), Abs(v));
-                case 0x1D: // 0x1D @134a:0ee2  b < a -> "1. P.curve" else "2. P.curve" (characteristic map 1/2)
+                case 0x1D: // 0x1D  b < a -> "1. P.curve" else "2. P.curve" (characteristic map 1/2)
                     if (B < A) return "1. P.curve";
                     return "2. P.curve";
-                case 0x1E: // 0x1E @134a:0f1d  v = a*b*10/12 tenths, max 999 -> °KW (crank degrees)
+                case 0x1E: // 0x1E  v = a*b*10/12 tenths, max 999 -> °KW (crank degrees)
                     v = D(A * B * 10, 12);
                     if (v > 999) v = 999;
                     return P(" %2ld.%01ld \u00B0KW ", D(v, 10), M(v, 10));
-                case 0x1F: // 0x1F @134a:0fac  v = a*b*10/256 hundredths, no unit
+                case 0x1F: // 0x1F  v = a*b*10/256 hundredths, no unit
                     v = D(A * B * 10, 256);
                     return P("  %2ld.%02ld   ", D(v, 100), M(v, 100));
-                case 0x20: // 0x20 @134a:101f  v = b as signed byte (b>128 -> b-256; note b=128 stays +128), no unit
+                case 0x20: // 0x20  v = b as signed byte (b>128 -> b-256; note b=128 stays +128), no unit
                     v = B;
                     if (v > 128) v = v - 256;
                     return P("  %c%3ld    ", Sg(v), Abs(v));
-                case 0x21: // 0x21 @134a:1080  v = b*1000/a tenths (a=0 treated as 1), max 9999 -> %
+                case 0x21: // 0x21  v = b*1000/a tenths (a=0 treated as 1), max 9999 -> %
                     if (A == 0) A = 1;
                     v = D(B * 1000, A);
                     if (v > 9999) v = 9999;
                     return P("  %3ld.%01ld %% ", D(v, 10), M(v, 10));
-                case 0x22: // 0x22 @134a:1118  v = (b-128)*a/10 tenths, clamp -999..999, signed -> °KW
+                case 0x22: // 0x22  v = (b-128)*a/10 tenths, clamp -999..999, signed -> °KW
                     v = D((B - 128) * A, 10);
                     if (v > 999) v = 999;
                     if (v < -999) v = -999;
                     return P(" %c%2ld.%01ld\u00B0KW ", Sg(v), D(Abs(v), 10), M(Abs(v), 10));
-                case 0x23: // 0x23 @134a:11e1  fuel flow: v = a*b hundredths, max 9999 -> l/h
+                case 0x23: // 0x23  fuel flow: v = a*b hundredths, max 9999 -> l/h
                     v = A * B;
                     if (v > 9999) v = 9999;
                     return P("%2ld.%02ld l/h ", D(v, 100), M(v, 100));
-                case 0x24: // 0x24 @134a:1257  mileage: v = (a*256+b)*10 -> km
+                case 0x24: // 0x24  mileage: v = (a*256+b)*10 -> km
                     v = ((A << 8) + B) * 10;
                     return P("%6ld km ", v);
-                case 0x25: // 0x25 @134a:1295  text from built-in table, key = a*256+b (unknown key -> " -------- ")
+                case 0x25: // 0x25  text from built-in table, key = a*256+b (unknown key -> " -------- ")
                     return P("%-10s", Lookup25((int)((A << 8) + B)));
-                case 0x26: // 0x26 @134a:12ce  v = (b-128)*a/10 hundredths, signed -> °KW
+                case 0x26: // 0x26  v = (b-128)*a/10 hundredths, signed -> °KW
                     v = D((B - 128) * A, 10);
                     return P("%c%2ld.%02ld\u00B0KW ", Sg(v), D(Abs(v), 100), M(Abs(v), 100));
-                case 0x27: // 0x27 @134a:135d  v = a*b*10/255 tenths, max 999 -> mg/H (mg/stroke)
+                case 0x27: // 0x27  v = a*b*10/255 tenths, max 999 -> mg/H (mg/stroke)
                     v = D(A * B * 10, 255);
                     if (v > 999) v = 999;
                     return P("%2ld.%01ld mg/H ", D(v, 10), M(v, 10));
-                case 0x28: // 0x28 @134a:13ed  current: v = a*255+b-4000 tenths (full 32-bit add, no 16-bit wrap) -> A
+                case 0x28: // 0x28  current: v = a*255+b-4000 tenths (full 32-bit add, no 16-bit wrap) -> A
                     v = A * 255 + B - 4000;
                     if (v < 0) return P("%c%3ld.%01ld A  ", Sg(v), D(Abs(v), 10), M(Abs(v), 10));
                     return P("%4ld.%01ld A  ", D(v, 10), M(v, 10));
-                case 0x29: // 0x29 @134a:14c6  capacity: v = a*255+b -> Ah
+                case 0x29: // 0x29  capacity: v = a*255+b -> Ah
                     v = A * 255 + B;
                     return P(" %5ld Ah ", v);
-                case 0x2A: // 0x2A @134a:14fa  power: v = a*255+b-4000 tenths (32-bit) -> kW
+                case 0x2A: // 0x2A  power: v = a*255+b-4000 tenths (32-bit) -> kW
                     v = A * 255 + B - 4000;
                     if (v < 0) return P("%c%3ld.%01ld kW ", Sg(v), D(Abs(v), 10), M(Abs(v), 10));
                     return P("%4ld.%01ld kW ", D(v, 10), M(v, 10));
-                case 0x2B: // 0x2B @134a:15d3  voltage: v = a*255+b tenths, max 9999 -> V
+                case 0x2B: // 0x2B  voltage: v = a*255+b tenths, max 9999 -> V
                     v = A * 255 + B;
                     if (v > 9999) v = 9999;
                     return P(" %3ld.%01ld V  ", D(v, 10), M(v, 10));
-                case 0x2C: // 0x2C @134a:164f  time h:mm: hours = a, minutes = min(b,99); a>99 uses "%3ld" else "%02ld"
+                case 0x2C: // 0x2C  time h:mm: hours = a, minutes = min(b,99); a>99 uses "%3ld" else "%02ld"
                     v = B;
                     if (v > 99) v = 99;
                     if (A > 99) return P(" %3ld:%02ld h ", A, v);
                     return P("  %02ld:%02ld h ", A, v);
-                case 0x2D: // 0x2D @134a:16b9  consumption: v = a*b tenths, max 9999 -> l/100 (km)
+                case 0x2D: // 0x2D  consumption: v = a*b tenths, max 9999 -> l/100 (km)
                     v = A * B;
                     if (v > 9999) v = 9999;
                     return P("%3ld.%01ldl/100", D(v, 10), M(v, 10));
-                case 0x2E: // 0x2E @134a:172f  v = (a*256+b-32768)*275/10 ten-thousandths, clamp -99999..99999, signed -> °KW
+                case 0x2E: // 0x2E  v = (a*256+b-32768)*275/10 ten-thousandths, clamp -99999..99999, signed -> °KW
                     v = D(((A << 8) + B - 32768) * 275, 10);
                     if (v > 99999) v = 99999;
                     if (v < -99999) v = -99999;
                     return P("%c%1ld.%04ld\u00B0KW", Sg(v), D(Abs(v), 10000), M(Abs(v), 10000));
-                case 0x2F: // 0x2F @134a:180a  time: v = (b-128)*a, clamp -9999..9999, signed -> ms
+                case 0x2F: // 0x2F  time: v = (b-128)*a, clamp -9999..9999, signed -> ms
                     v = (B - 128) * A;
                     if (v < -9999) v = -9999;
                     if (v > 9999) v = 9999;
                     return P(" %c%4ld ms ", Sg(v), Abs(v));
-                case 0x30: // 0x30 @134a:18a0  v = a*255+b, no unit
+                case 0x30: // 0x30  v = a*255+b, no unit
                     v = A * 255 + B;
                     return P("  %5ld   ", v);
-                case 0x31: // 0x31 @134a:18d4  v = a*b/40 -> mg/H (mg/stroke)
+                case 0x31: // 0x31  v = a*b/40 -> mg/H (mg/stroke)
                     v = D(A * B, 40);
                     return P("%4ld mg/H ", v);
-                case 0x32: // 0x32 @134a:190d  pressure: v = (b-128)*100/a (a=0 treated as 1), clamp -999..999, signed -> mbar
+                case 0x32: // 0x32  pressure: v = (b-128)*100/a (a=0 treated as 1), clamp -999..999, signed -> mbar
                     if (A == 0) A = 1;
                     v = D((B - 128) * 100, A);
                     if (v > 999) v = 999;
                     if (v < -999) v = -999;
                     return P("%c%3ld mbar ", Sg(v), Abs(v));
-                case 0x33: // 0x33 @134a:19c5  v = (b-128)*a*100/255 hundredths, clamp -9999..9999, signed -> mg/H
+                case 0x33: // 0x33  v = (b-128)*a*100/255 hundredths, clamp -9999..9999, signed -> mg/H
                     v = D((B - 128) * A * 100, 255);
                     if (v < -9999) v = -9999;
                     if (v > 9999) v = 9999;
                     return P("%c%2ld.%02ldmg/H", Sg(v), D(Abs(v), 100), M(Abs(v), 100));
-                case 0x34: // 0x34 @134a:1a9d  torque: v = (b-50)*a/50, max 999, signed -> Nm
+                case 0x34: // 0x34  torque: v = (b-50)*a/50, max 999, signed -> Nm
                     v = D((B - 50) * A, 50);
                     if (v > 999) v = 999;
                     return P(" %c%3ld Nm  ", Sg(v), Abs(v));
-                case 0x35: // 0x35 @134a:1b21  air mass: v = ((b-128)*256+a)*10/18 hundredths, signed -> g/s
+                case 0x35: // 0x35  air mass: v = ((b-128)*256+a)*10/18 hundredths, signed -> g/s
                     v = D((((B - 128) << 8) + A) * 10, 18);
                     return P("%c%3ld.%02ldg/s", Sg(v), D(Abs(v), 100), M(Abs(v), 100));
-                case 0x36: // 0x36 @134a:1bc0  v = a*256+b (16-bit count), no unit
+                case 0x36: // 0x36  v = a*256+b (16-bit count), no unit
                     v = (A << 8) | B;
                     return P("  %5ld   ", v);
-                case 0x37: // 0x37 @134a:1bf4  time: v = a*b/20 tenths -> s
+                case 0x37: // 0x37  time: v = a*b/20 tenths -> s
                     v = D(A * B, 20);
                     return P("  %3ld.%ld s ", D(v, 10), M(v, 10));
-                case 0x38: // 0x38 @134a:1c58  workshop code: v = a*256+b, 5 digits zero-padded
+                case 0x38: // 0x38  workshop code: v = a*256+b, 5 digits zero-padded
                     v = (A << 8) | B;
                     return P("WSC %05ld ", v);
-                case 0x39: // 0x39 @134a:1c8c  workshop code: v = (a*256+b) | 0x10000 (the "or 1" hits the HIGH word), unsigned
+                case 0x39: // 0x39  workshop code: v = (a*256+b) | 0x10000 (the "or 1" hits the HIGH word), unsigned
                     v = ((A << 8) | B) | 0x10000;
                     return P("WSC%6lu ", v);
-                case 0x3A: // 0x3A @134a:1cc3  v = (signed byte b)*1023/100 tenths, signed -> /s
+                case 0x3A: // 0x3A  v = (signed byte b)*1023/100 tenths, signed -> /s
                     v = B;
                     if ((v & 0x80) != 0) v = v - 256;
                     v = D(v * 1023, 100);
                     return P("%c%3ld.%ld /s ", Sg(v), D(Abs(v), 10), M(Abs(v), 10));
-                case 0x3B: // 0x3B @134a:1d6a  v = ((a*256+b)*10000) >> 15 ten-thousandths (logical shift), no unit
+                case 0x3B: // 0x3B  v = ((a*256+b)*10000) >> 15 ten-thousandths (logical shift), no unit
                     v = (((A << 8) | B) * 10000) >> 15;
                     return P("  %1ld.%04ld  ", D(v, 10000), M(v, 10000));
-                case 0x3C: // 0x3C @134a:1dde  time: v = a*256+b hundredths -> s
+                case 0x3C: // 0x3C  time: v = a*256+b hundredths -> s
                     v = (A << 8) | B;
                     return P(" %3ld.%02ld s ", D(v, 100), M(v, 100));
-                case 0x3D: // 0x3D @134a:1e3e  v = (b-128)*1000/a thousandths (a=0 treated as 1), clamp -9999..9999, signed, no unit
+                case 0x3D: // 0x3D  v = (b-128)*1000/a thousandths (a=0 treated as 1), clamp -9999..9999, signed, no unit
                     if (A == 0) A = 1;
                     v = D((B - 128) * 1000, A);
                     if (v > 9999) v = 9999;
                     if (v < -9999) v = -9999;
                     return P(" %c%1ld.%03ld   ", Sg(v), D(Abs(v), 1000), M(Abs(v), 1000));
-                case 0x3E: // 0x3E @134a:1f20  time: v = (a*b*256)/1000 -> s
+                case 0x3E: // 0x3E  time: v = (a*b*256)/1000 -> s
                     v = D((A * B) << 8, 1000);
                     return P(" %5ld s  ", v);
-                case 0x3F: // 0x3F @134a:1f61  no-op (retf only); text-type, field filled by the block parser (134a:0138)
+                case 0x3F: // 0x3F  shows nothing (text type, filled in elsewhere)
                     return "";
-                case 0x40: // 0x40 @134a:1f62  resistance: v = a+b -> Ohm
+                case 0x40: // 0x40  resistance: v = a+b -> Ohm
                     v = B + A;
                     return P("  %3ld Ohm ", v);
-                case 0x41: // 0x41 @134a:1f8b  distance: v = (b-127)*a/100, signed -> mm
+                case 0x41: // 0x41  distance: v = (b-127)*a/100, signed -> mm
                     v = D((B - 127) * A, 100);
                     return P(" %c%3ld mm  ", Sg(v), Abs(v));
-                case 0x42: // 0x42 @134a:1ff2  voltage: v = a*b*100/512 hundredths -> V
+                case 0x42: // 0x42  voltage: v = a*b*100/512 hundredths -> V
                     v = D(A * B * 100, 512);
                     return P("%3ld.%02ld V  ", D(v, 100), M(v, 100));
-                case 0x43: // 0x43 @134a:2065  angle: v = ((signed byte a)*256+b)*25 tenths, clamp -99999..99999, signed -> °
+                case 0x43: // 0x43  angle: v = ((signed byte a)*256+b)*25 tenths, clamp -99999..99999, signed -> °
                     v = A;
                     if ((v & 0x80) != 0) v = v - 256;
                     v = ((v << 8) + B) * 25;
                     if (v > 99999) v = 99999;
                     if (v < -99999) v = -99999;
                     return P(" %c%4ld.%ld\u00B0 ", Sg(v), D(Abs(v), 10), M(Abs(v), 10));
-                case 0x44: // 0x44 @134a:214d  yaw rate: v = ((signed byte a)*256+b)*1358/100 hundredths, clamp -9999..9999 -> °/s
+                case 0x44: // 0x44  yaw rate: v = ((signed byte a)*256+b)*1358/100 hundredths, clamp -9999..9999 -> °/s
                     v = A;
                     if ((v & 0x80) != 0) v = v - 256;
                     v = D(((v << 8) + B) * 1358, 100);
                     if (v > 9999) v = 9999;
                     if (v < -9999) v = -9999;
                     return P("%c%2ld.%02ld\u00B0/s ", Sg(v), D(Abs(v), 100), M(Abs(v), 100));
-                case 0x45: // 0x45 @134a:2240  pressure: v = ((signed byte a)*256+b)*3255/1000 tenths, clamp -9999..9999 -> bar
+                case 0x45: // 0x45  pressure: v = ((signed byte a)*256+b)*3255/1000 tenths, clamp -9999..9999 -> bar
                     v = A;
                     if ((v & 0x80) != 0) v = v - 256;
                     v = D(((v << 8) + B) * 3255, 1000);
                     if (v > 9999) v = 9999;
                     if (v < -9999) v = -9999;
                     return P("%c%3ld.%ldbar ", Sg(v), D(Abs(v), 10), M(Abs(v), 10));
-                case 0x46: // 0x46 @134a:2334  acceleration: v = ((signed byte a)*256+b)*192/10 hundredths, clamp -9999..9999 -> m/s2
+                case 0x46: // 0x46  acceleration: v = ((signed byte a)*256+b)*192/10 hundredths, clamp -9999..9999 -> m/s2
                     v = A;
                     if ((v & 0x80) != 0) v = v - 256;
                     v = D(((v << 8) + B) * 192, 10);
                     if (v > 9999) v = 9999;
                     if (v < -9999) v = -9999;
                     return P("%c%2ld.%02ldm/s2", Sg(v), D(Abs(v), 100), M(Abs(v), 100));
-                case 0x47: // 0x47 @134a:2427  distance: v = a*b, max 999 -> cm
+                case 0x47: // 0x47  distance: v = a*b, max 999 -> cm
                     v = A * B;
                     if (v > 999) v = 999;
                     return P("  %3ld cm  ", v);
-                case 0x48: // 0x48 @134a:247f  voltage: a' = min(a,211); v = (a'*100 + b*(211-a')*100/255)/16 hundredths -> V
+                case 0x48: // 0x48  voltage: a' = min(a,211); v = (a'*100 + b*(211-a')*100/255)/16 hundredths -> V
                     if (A > 211) A = 211;
                     v = D(A * 100 + D(B * (211 - A) * 100, 255), 16);
                     return P("  %2ld.%02ld V ", D(v, 100), M(v, 100));
-                case 0x49: // 0x49 @134a:2539  resistance: v = a*b hundredths, max 9999 -> Ohm
+                case 0x49: // 0x49  resistance: v = a*b hundredths, max 9999 -> Ohm
                     v = A * B;
                     if (v > 9999) v = 9999;
                     return P("%2ld.%02ld Ohm ", D(v, 100), M(v, 100));
-                case 0x4A: // 0x4A @134a:25af  months: v = a*b/10; v==0 -> blank number ("      Mon ")
+                case 0x4A: // 0x4A  months: v = a*b/10; v==0 -> blank number ("      Mon ")
                     v = D(A * B, 10);
                     if (v != 0) return P(" %4ld Mon ", v);
                     return "      Mon ";
-                case 0x4B: // 0x4B @134a:2617  v = a*256+b, no unit
+                case 0x4B: // 0x4B  v = a*256+b, no unit
                     v = (A << 8) | B;
                     return P("  %5ld   ", v);
-                case 0x80: // 0x80 @134a:2659  engine speed: v = a*b/10, max 999, printed with a literal trailing 0 -> /min
+                case 0x80: // 0x80  engine speed: v = a*b/10, max 999, printed with a literal trailing 0 -> /min
                     v = D(A * B, 10);
                     if (v > 999) v = 999;
                     return P(" %3ld0/min ", v);
-                case 0x81: // 0x81 @134a:26bc  v = (a*b+128)/256 (rounded) -> %
+                case 0x81: // 0x81  v = (a*b+128)/256 (rounded) -> %
                     v = D(A * B + 128, 256);
                     return P("  %3ld %%   ", v);
-                case 0x82: // 0x82 @134a:26fc  current: v = a*b*100/256 thousandths -> A
+                case 0x82: // 0x82  current: v = a*b*100/256 thousandths -> A
                     v = D(A * B * 100, 256);
                     return P(" %2ld.%03ld A ", D(v, 1000), M(v, 1000));
-                case 0x83: // 0x83 @134a:2771  v = a*b*5-300 tenths, clamp -999..999; v<0 -> |v| "v.OT" (BTDC) else "n.OT" (ATDC)
+                case 0x83: // 0x83  v = a*b*5-300 tenths, clamp -999..999; v<0 -> |v| "v.OT" (BTDC) else "n.OT" (ATDC)
                     v = A * B * 5 - 300;
                     if (v > 999) v = 999;
                     if (v < -999) v = -999;
                     if (v < 0) return P("%2ld.%01ld\u00B0v.OT ", D(-v, 10), M(-v, 10));
                     return P("%2ld.%01ld\u00B0n.OT ", D(v, 10), M(v, 10));
-                case 0x84: // 0x84 @134a:2864  angle: v = a*b*5 tenths, max 9999 -> "<°"
+                case 0x84: // 0x84  angle: v = a*b*5 tenths, max 9999 -> "<°"
                     v = A * B * 5;
                     if (v > 9999) v = 9999;
                     return P(" %3lu.%01lu <\u00B0 ", D(v, 10), M(v, 10));
-                case 0x85: // 0x85 @134a:28e8  voltage: v = a*b*100/256 hundredths, max 9999 -> V
+                case 0x85: // 0x85  voltage: v = a*b*100/256 hundredths, max 9999 -> V
                     v = D(A * B * 100, 256);
                     if (v > 9999) v = 9999;
                     return P(" %2ld.%02ld V  ", D(v, 100), M(v, 100));
-                case 0x86: // 0x86 @134a:2978  speed: v = a*b, max 999 -> km/h
+                case 0x86: // 0x86  speed: v = a*b, max 999 -> km/h
                     v = A * B;
                     if (v > 999) v = 999;
                     return P(" %3ld km/h ", v);
-                case 0x87: // 0x87 @134a:29d0  v = a*b, no unit
+                case 0x87: // 0x87  v = a*b, no unit
                     v = A * B;
                     return P("  %5ld   ", v);
-                case 0x88: // 0x88 @134a:29fe  bit display, identical to 0x10
+                case 0x88: // 0x88  bit display, identical to 0x10
                     return Bits(a, b);
-                case 0x89: // 0x89 @134a:2a81  time: v = a*b hundredths -> ms
+                case 0x89: // 0x89  time: v = a*b hundredths -> ms
                     v = A * B;
                     return P("%3ld.%02ld ms ", D(v, 100), M(v, 100));
-                case 0x8A: // 0x8A @134a:2ada  voltage peak-peak: v = a*b thousandths, max 9999 -> Vss
+                case 0x8A: // 0x8A  voltage peak-peak: v = a*b thousandths, max 9999 -> Vss
                     v = A * B;
                     if (v > 9999) v = 9999;
                     return P("%1ld.%03ld Vss ", D(v, 1000), M(v, 1000));
-                case 0x8B: // 0x8B @134a:2b52  engine speed: v = a*b/10, max 999, literal trailing 0 -> /min
+                case 0x8B: // 0x8B  engine speed: v = a*b/10, max 999, literal trailing 0 -> /min
                     v = D(A * B, 10);
                     if (v > 999) v = 999;
                     return P(" %3ld0/min ", v);
-                case 0x8C: // 0x8C @134a:2bb5  temperature: v = b-a, min -99; v<0 -> "-NN", else "NNN" -> °C
+                case 0x8C: // 0x8C  temperature: v = b-a, min -99; v<0 -> "-NN", else "NNN" -> °C
                     v = B - A;
                     if (v < -99) v = -99;
                     if (v < 0) return P("  %c%2ld \u00B0C  ", Sg(v), Abs(v));
                     return P("  %3ld \u00B0C  ", v);
-                case 0x8D: // 0x8D @134a:2c53  ASCII text from the block's raw bytes, see FormatText8D (needs the data bytes)
+                case 0x8D: // 0x8D  ASCII text from the block's raw bytes, see FormatText8D (needs the data bytes)
                     return FormatText8DField0(b);
-                case 0x8E: // 0x8E @134a:2d79  one ASCII char b (non-printable -> ' ')
+                case 0x8E: // 0x8E  one ASCII char b (non-printable -> ' ')
                     return "    " + Printable(b) + "     ";
-                case 0x8F: // 0x8F @134a:2dca  v = (b-128)*a/10 tenths, clamp -999..999; v<0 -> |v| "n.OT" (ATDC) else "v.OT" (BTDC)
+                case 0x8F: // 0x8F  v = (b-128)*a/10 tenths, clamp -999..999; v<0 -> |v| "n.OT" (ATDC) else "v.OT" (BTDC)
                     v = D((B - 128) * A, 10);
                     if (v > 999) v = 999;
                     if (v < -999) v = -999;
                     if (v < 0) return P("%2ld.%01ld\u00B0n.OT ", D(-v, 10), M(-v, 10));
                     return P("%2ld.%01ld\u00B0v.OT ", D(v, 10), M(v, 10));
-                case 0x90: // 0x90 @134a:2eba  fuel flow: v = a*b hundredths, max 9999 -> l/h
+                case 0x90: // 0x90  fuel flow: v = a*b hundredths, max 9999 -> l/h
                     v = A * B;
                     if (v > 9999) v = 9999;
                     return P("%2ld.%02ld l/h ", D(v, 100), M(v, 100));
-                case 0x91: // 0x91 @134a:2f30  consumption: v = a*b hundredths, max 9999 -> l/100 (km)
+                case 0x91: // 0x91  consumption: v = a*b hundredths, max 9999 -> l/100 (km)
                     v = A * B;
                     if (v > 9999) v = 9999;
                     return P("%2ld.%02ldl/100", D(v, 100), M(v, 100));
-                case 0x92: // 0x92 @134a:2fa6  factor: v = (b-128)*a/100 + 100 hundredths, clamp -999..999 (same as 0x0B)
+                case 0x92: // 0x92  factor: v = (b-128)*a/100 + 100 hundredths, clamp -999..999 (same as 0x0B)
                     v = D((B - 128) * A, 100) + 100;
                     if (v > 999) v = 999;
                     if (v < -999) v = -999;
                     return P("  %c%1ld.%02ld   ", Sg(v), D(Abs(v), 100), M(Abs(v), 100));
-                case 0x93: // 0x93 @134a:3075  v = b-a, min -99; v<0 -> "-NN %" else "NNN %"
+                case 0x93: // 0x93  v = b-a, min -99; v<0 -> "-NN %" else "NNN %"
                     v = B - A;
                     if (v < -99) v = -99;
                     if (v < 0) return P("  %c%2ld %%   ", Sg(v), Abs(v));
                     return P("  %3ld %%   ", v);
-                case 0x94: // 0x94 @134a:3113  engine speed delta: v = (b-128)*a/4, signed -> /min
+                case 0x94: // 0x94  engine speed delta: v = (b-128)*a/4, signed -> /min
                     v = D((B - 128) * A, 4);
                     return P("%c%4ld/min ", Sg(v), Abs(v));
-                case 0x95: // 0x95 @134a:317a  temperature: v = a*(b-100) tenths °C, clamp -999..9999 (same as 0x05)
+                case 0x95: // 0x95  temperature: v = a*(b-100) tenths °C, clamp -999..9999 (same as 0x05)
                     v = A * (B - 100);
                     if (v > 9999) v = 9999;
                     if (v < -999) v = -999;
                     if (v < 0) return P(" %c%2ld.%01ld \u00B0C ", Sg(v), D(Abs(v), 10), M(Abs(v), 10));
                     return P(" %3ld.%01ld \u00B0C ", D(v, 10), M(v, 10));
-                case 0x96: // 0x96 @134a:3287  air mass: v = (b*256+a)/18 tenths -> g/s (same as 0x19, other spacing)
+                case 0x96: // 0x96  air mass: v = (b*256+a)/18 tenths -> g/s (same as 0x19, other spacing)
                     v = D((B << 8) + A, 18);
                     return P("%3ld.%ld g/s ", D(v, 10), M(v, 10));
-                case 0x97: // 0x97 @134a:32ed  v = (b-128)*a/10 tenths, clamp -999..999, signed -> °KW (same as 0x22)
+                case 0x97: // 0x97  v = (b-128)*a/10 tenths, clamp -999..999, signed -> °KW (same as 0x22)
                     v = D((B - 128) * A, 10);
                     if (v > 999) v = 999;
                     if (v < -999) v = -999;
                     return P(" %c%2ld.%01ld\u00B0KW ", Sg(v), D(Abs(v), 10), M(Abs(v), 10));
-                case 0x98: // 0x98 @134a:33b6  v = a*b/40 -> mg/H (same as 0x31)
+                case 0x98: // 0x98  v = a*b/40 -> mg/H (same as 0x31)
                     v = D(A * B, 40);
                     return P("%4ld mg/H ", v);
-                case 0x99: // 0x99 @134a:33ef  v = (b-128)*a*100/255 hundredths, clamp -9999..9999, signed -> mg/H (same as 0x33)
+                case 0x99: // 0x99  v = (b-128)*a*100/255 hundredths, clamp -9999..9999, signed -> mg/H (same as 0x33)
                     v = D((B - 128) * A * 100, 255);
                     if (v > 9999) v = 9999;
                     if (v < -9999) v = -9999;
                     return P("%c%2ld.%02ldmg/H", Sg(v), D(Abs(v), 100), M(Abs(v), 100));
-                default: // 0x4C..0x7F, 0x9A..0xFF @134a:34c7  raw fallback: both bytes in hex
+                default: // 0x4C..0x7F, 0x9A..0xFF  raw fallback: both bytes in hex
                     return P("nw%02lX mw%02lX ", A, B);
             }
         }
 
-        // ---- Type 0x8D (134a:2c53): ASCII text taken from the measured-value block's raw bytes ----
-        // In the DOS program a 0x8D record carries n raw bytes (record+5 = n, record+6.. = bytes) and
-        // b (record+4) selects a text segment: the bytes are split into segments by the byte 0x03,
+        // ---- Type 0x8D: ASCII text taken from the measured-value block's raw bytes ----
+        // A 0x8D value carries n raw bytes, and
+        // b selects a text segment: the bytes are split into segments by the byte 0x03,
         // segment number b (0-based) is shown. Characters 0x20..0x7E are copied, anything else becomes
         // ' '. At most 40 characters are shown, spread over 10-character display fields starting at the
-        // current field index (0..3, DOS global [b586]) and continuing in the following fields up to
-        // field 3 (the original also marks those following records active and sets their type to 0 so
-        // they are not re-formatted). The last partly used field is padded with spaces to 10 chars.
+        // current field index (0..3) and continuing in the following fields up to
+        // field 3. The last partly used field is padded with spaces to 10 chars.
         // If segment b does not exist, the current field becomes 10 spaces.
         // Returns an array of 4 fields; null = field not written (keeps its old text).
         public static string[] FormatText8D(byte b, byte[] data, int firstField)
@@ -486,20 +478,20 @@ namespace VdsUsb
 
         // ---- helpers ----
 
-        // Borland LDIV@ / LMOD@: signed 32-bit, truncating toward zero (same as C# long / and %).
+        // Signed 32-bit division, truncating toward zero (same as C# long / and %).
         private static long D(long x, long y) { return x / y; }
         private static long M(long x, long y) { return x % y; }
 
-        // 134a:0273: sign character for "%c": '-' if negative else ' '.
+        // Sign character for "%c": '-' if negative else ' '.
         private static char Sg(long v) { return v < 0 ? '-' : ' '; }
 
-        // labs() (0:1674)
+        // Absolute value
         private static long Abs(long v) { return v < 0 ? -v : v; }
 
         // Character filter used by 0x11 / 0x8E / 0x8D: printable ASCII 0x20..0x7E, else space.
         private static char Printable(byte x) { return (x >= 0x20 && x <= 0x7E) ? (char)x : ' '; }
 
-        // 0x10 / 0x88 (134a:0979 / 134a:29fe): ' ' + 8 chars for bit 7..0 + ' '.
+        // 0x10 / 0x88: ' ' + 8 chars for bit 7..0 + ' '.
         // Bit not set in mask a -> ' ', else bit of b -> '1' / '0'.
         private static string Bits(byte a, byte b)
         {
@@ -514,7 +506,7 @@ namespace VdsUsb
             return sb.ToString();
         }
 
-        // Minimal C printf subset used by the DOS format strings: %[-][0][width][l]{d,u,X,c,s} and %%.
+        // Minimal C printf subset used by the format strings: %[-][0][width][l]{d,u,X,c,s} and %%.
         private static string P(string fmt, params object[] args)
         {
             StringBuilder sb = new StringBuilder();
@@ -574,12 +566,9 @@ namespace VdsUsb
             return sb.ToString();
         }
 
-        // ---- Type 0x25 (134a:1295 -> 134a:003d): text table ----
-        // The EXE holds a sorted table of 421 (code, compressed text) pairs (DS:603c = count, table at
-        // image segment 522b, packed strings at 5295, unpacked by 16ab:0000), searched with bsearch on the
-        // 16-bit key a*256+b. Not found -> DS:140c " -------- ". Below is the unpacked text of every key
-        // 0..424 exactly as displayed (already padded by "%-10s"); keys 84, 88, 89, 177 and 254 are not
-        // in the table and show " -------- "; every key above 424 also shows " -------- ".
+        // ---- Type 0x25: status texts ----
+        // 16-bit key a*256+b -> fixed 10-character status text (idling, part load, ADP OK ...).
+        // Keys 84, 88, 89, 177 and 254, and every key above 424, have no text and show " -------- ".
         private static string Lookup25(int code)
         {
             if (code >= 0 && code < T25.Length) return T25[code];

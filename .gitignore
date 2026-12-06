@@ -5,4 +5,4 @@ Dumps/
 *.LOG
 *.log
 __pycache__/
-tools/re/*.pkl
+tools/re/
