@@ -1,0 +1,19 @@
+{
+  "product": "VDS-USB",
+  "latest": "1.0.1",
+  "releases": [
+    {
+      "version": "1.0.1",
+      "channel": "stable",
+      "date": "2026-12-07",
+      "notes": "Login is remembered and sent again after a reconnect. Full dump carries on after a dropped link and always saves its report. Comfort/locking modules: login and serial EEPROM filled in, 8 bytes per read by default, clearer 'refused' messages.",
+      "files": {
+        "exe": {
+          "path": "V1.0.1/VDS-USB.exe",
+          "size": 107008,
+          "sha256": "410a2100635681e62645f43aade3f1b688afd8b9ee9f93882fa53bafc0e413fd"
+        }
+      }
+    }
+  ]
+}

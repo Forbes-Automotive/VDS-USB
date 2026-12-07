@@ -178,7 +178,13 @@ This is the reason VDS-USB has functions 30 and 31: getting a module's ROM and E
 2. **30 – Dump memory to .bin:** choose **ROM / EEPROM (03)**, `$0000`–`$FFFF`, 8 bytes per request, Run.
 3. If the `.map` shows everything **REFUSED**, the module wants a login. Run **11** with its login code, then dump
    again. Also try a smaller range, the **serial EEPROM (19)**, or fewer bytes per request.
-4. **31 – Full module dump** collects everything the module will give in one go.
+
+> **Comfort (46), central locking (35) and central electrics (09) modules** keep their settings in a serial EEPROM.
+> Log in first (**11**: `19283` for 46/35, `21318` for 09, workshop code `222`), then read it with **26** or **30 →
+> Serial EEPROM**, 8 bytes per request. Function 22 reads a different memory and is always refused on these modules.
+> VDS-USB fills these values in when it's connected to one of those addresses.
+4. **31 – Full module dump** collects everything the module will give in one go. If the module stops answering part
+   way, VDS-USB wakes it up again, sends the login again and carries on. `report.txt` is saved even if the dump stops.
 
 Files go to `Dumps\<part number>_addr<XX>_<date>_<time>\` next to the exe:
 
@@ -273,4 +279,5 @@ Option bits in body modules (one-touch windows, comfort close, mirror fold and s
 
 | Version | Date | Changes |
 |---|---|---|
+| 1.0.1 | 2026-12-07 | Login is remembered and sent again after a reconnect. Full dump carries on after a dropped link and always saves its report. Comfort/locking modules: login and serial EEPROM filled in, 8 bytes per read by default, clearer "refused" messages |
 | 1.0.0 | 2026-12-05 | First release. USB K-line cables, all the usual functions, measured values, memory dump, full module dump, raw block |

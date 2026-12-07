@@ -119,6 +119,9 @@ namespace VdsUsb
         public int BaudUsed;
         public ControlUnitId Id;
         public bool FaultsRead;          // VDS-PRO refused "clear faults" until they were read
+        public bool LoggedIn;            // a login was accepted in this session
+        public int LoginCode;            // ...with this code and workshop code, re-sent after a reconnect
+        public long LoginWsc;
         public Action<string, Block> OnBlock;   // ("TX"/"RX", block)
         public Action<string> OnInfo;
 
@@ -149,6 +152,7 @@ namespace VdsUsb
                         BaudUsed = baud;
                         Connected = true;
                         FaultsRead = false;
+                        LoggedIn = false;
                         Id = ReadIdBlocks();
                         return Id;
                     }
@@ -354,8 +358,32 @@ namespace VdsUsb
 
         public List<Block> Login(int code, long wsc)
         {
-            return Exchange(0x2B, new byte[] { (byte)(code >> 8), (byte)code,
+            List<Block> r = Exchange(0x2B, new byte[] { (byte)(code >> 8), (byte)code,
                 (byte)((wsc >> 16) & 1), (byte)(wsc >> 8), (byte)wsc }, false);
+            bool nak = false;
+            foreach (Block b in r) if (b.IsNak) nak = true;
+            if (!nak) { LoggedIn = true; LoginCode = code; LoginWsc = wsc; }
+            return r;
+        }
+
+        /// <summary>
+        /// Wake the same module up again after the link dropped (a login only lasts for one session),
+        /// and send the last accepted login again.
+        /// </summary>
+        public void Reconnect()
+        {
+            bool relogin = LoggedIn;
+            int code = LoginCode;
+            long wsc = LoginWsc;
+            Connected = false;
+            Timing.WaitMs(Math.Max(Ms(cfg.t_rbmax_usec), 1500));        // let the module time out first
+            Io.Flush();
+            Connect(Address);
+            if (relogin)
+            {
+                Info(string.Format("  login {0} sent again", code));
+                Login(code, wsc);
+            }
         }
 
         public List<Block> Code(int coding, long wsc)

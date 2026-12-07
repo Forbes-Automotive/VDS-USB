@@ -14,7 +14,7 @@ namespace VdsUsb
 {
     class MainForm : Form
     {
-        public const string Version = "1.0.0";
+        public const string Version = "1.0.1";
 
         readonly Config cfg;
         readonly Worker worker;
@@ -358,12 +358,33 @@ namespace VdsUsb
 
         static string Indent(string s) { return "  " + s.Replace("\r\n", "\r\n  ").TrimEnd(' '); }
 
+        /// <summary>The login that opens memory reads on this module type (0 = none known).</summary>
+        int KnownLogin()
+        {
+            Kw1281 s = worker.Session;
+            int a = s != null && s.Connected ? s.Address : cfg.StartAddress;
+            if (a == 0x46 || a == 0x35) return 19283;
+            if (a == 0x09) return 21318;
+            return 0;
+        }
+
+        /// <summary>"NAK 00 01" plus a hint: wrong memory type, too many bytes, or no login.</summary>
+        string NakText(List<Block> r)
+        {
+            string d = "";
+            foreach (Block x in r) if (x.IsNak && x.Data.Length > 0) d = " " + Format.HexBytes(x.Data);
+            Kw1281 s = worker.Session;
+            string why = s != null && s.LoggedIn ? "wrong memory type, address or byte count" : "no login yet (11), wrong memory type or byte count";
+            return "NAK" + d + ": " + why;
+        }
+
         void PrefillFromId()
         {
             Kw1281 s = worker.Session;
             if (s == null || s.Id == null || !s.Id.HasCoding) return;
             if (func == 7 && nA != null) { nA.Value = Math.Min(nA.Maximum, s.Id.Coding); nB.Value = Math.Min(nB.Maximum, s.Id.Wsc); }
-            if ((func == 10 || func == 11) && nC != null) nC.Value = Math.Min(nC.Maximum, s.Id.Wsc);
+            if (func == 10 && nC != null) nC.Value = Math.Min(nC.Maximum, s.Id.Wsc);
+            if (func == 11 && nC != null && KnownLogin() == 0) nC.Value = Math.Min(nC.Maximum, s.Id.Wsc);
         }
 
         // ------------------------------------------------------------------ function parameter panels
@@ -422,13 +443,16 @@ namespace VdsUsb
                     Note("Channel 0 = delete learned values.");
                     break;
                 case 11:
-                    nA = Num("Login code:", 0, 65535, 0, false, 80);
-                    nC = Num("WSC:", 0, 131071, wsc, false, 80);
+                    nA = Num("Login code:", 0, 65535, KnownLogin(), false, 80);
+                    nC = Num("WSC:", 0, 131071, KnownLogin() != 0 ? 222 : wsc, false, 80);
+                    Note("Comfort 46 / locking 35: 19283, central electrics 09: 21318 (WSC 222) opens memory reads.");
                     break;
                 case 20: case 21: case 22: case 25: case 26:
                     nA = Num("Address $", 0, 0xFFFF, 0, true, 80);
-                    nB = Num("Bytes:", 1, 255, 16, false, 60);
+                    nB = Num("Bytes:", 1, 255, 8, false, 60);
                     if (func == 25) Note("Repeats until Esc.");
+                    if (func == 22 && KnownLogin() != 0) Note("This module keeps its EEPROM on 26 (serial EEPROM), not 22.");
+                    if (func == 26) Note("Comfort, locking and central electrics modules: login 11 first, 8 bytes max.");
                     break;
                 case 23: case 27:
                     nA = Num("Address $", 0, 0xFFFF, 0, true, 80);
@@ -440,10 +464,10 @@ namespace VdsUsb
                     pParams.Controls.Add(new Label { Text = "Memory:", AutoSize = true, Margin = new Padding(6, 7, 2, 0) });
                     cbMem = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 230 };
                     cbMem.Items.AddRange(new object[] { "ROM / EEPROM  (title 03)", "Serial EEPROM  (title 19)", "RAM  (title 01)" });
-                    cbMem.SelectedIndex = 0;
+                    cbMem.SelectedIndex = KnownLogin() != 0 ? 1 : 0;
                     pParams.Controls.Add(cbMem);
                     nA = Num("From $", 0, 0xFFFF, 0, true, 70);
-                    nB = Num("To $", 0, 0xFFFF, 0xFFFF, true, 70);
+                    nB = Num("To $", 0, 0xFFFF, KnownLogin() != 0 ? 0x07FF : 0xFFFF, true, 70);
                     nC = Num("Bytes/request:", 1, 64, cfg.MemChunk, false, 50);
                     Note("Saves a .bin + .map for REA/Ghidra. Login (11) first if refused.");
                     break;
@@ -649,7 +673,7 @@ namespace VdsUsb
                 List<byte> d = new List<byte>();
                 bool nak = false;
                 foreach (Block x in r) { if (x.IsNak) nak = true; else d.AddRange(x.Data); }
-                string t = string.Format("{0} R {1:D5} ${1:X4} : {2}\r\n", Dumper.TitleFileTag(title), addr, nak ? "refused (NAK) - login (11) may be needed" : "")
+                string t = string.Format("{0} R {1:D5} ${1:X4} : {2}\r\n", Dumper.TitleFileTag(title), addr, nak ? "refused (" + NakText(r) + ")" : "")
                     + Format.HexDump(addr, d.ToArray());
                 if (log != null) log.Text(t.TrimEnd());
                 OutW(t, cyclic);
@@ -679,6 +703,7 @@ namespace VdsUsb
                 int good = 0; foreach (bool o in ok) if (o) good++;
                 OutW(string.Format("{0} of {1} bytes read.\r\nSaved: {2}\r\nMap:   {3}\r\n", good, ok.Length, bin, Path.ChangeExtension(bin, ".map")), false);
                 if (good > 0) OutW("\r\nFirst bytes:\r\n" + Format.HexDump(from, Sub(buf, 0, Math.Min(256, buf.Length))), false);
+                if (d.Aborted != null) throw new KLineException(d.Aborted);
             });
         }
 
