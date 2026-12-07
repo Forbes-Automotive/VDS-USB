@@ -134,6 +134,14 @@ other side's complement, so that delay adds up fast, and some modules give up.
 
 ---
 
+## Download
+
+Get `VDS-USB.exe` from the [latest release](https://github.com/Forbes-Automotive/VDS-USB/releases/latest)
+(also in [`Releases/`](Releases)). Copy it anywhere and run it. Windows may show a SmartScreen warning the first time,
+because the exe isn't code-signed: **More info → Run anyway**.
+
+---
+
 ## Build
 
 ```powershell
