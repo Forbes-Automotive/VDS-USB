@@ -202,7 +202,7 @@ namespace VdsUsb
         {
             rep.AppendLine("== 01 Control unit identification ==");
             if (s.Id != null) rep.Append(s.Id.ToString());
-            if (s.Id != null) foreach (string t in s.Id.Text) rep.AppendLine("  raw: \"" + t + "\"");
+            if (s.Id != null) foreach (byte[] r in s.Id.Raw) rep.AppendLine("  raw: " + Format.HexBytes(r));
             rep.AppendLine();
 
             P("Reading fault codes...");

@@ -1,7 +1,20 @@
 {
   "product": "VDS-USB",
-  "latest": "1.0.1",
+  "latest": "1.0.2",
   "releases": [
+    {
+      "version": "1.0.2",
+      "channel": "stable",
+      "date": "2026-12-08",
+      "notes": "Identification read the VDS-PRO way (00-block = coding, umlauts no longer break part number/coding/WSC). Adaptation channels show the values sent with them. Text-only groups (e.g. 080) shown as text. Full dump lists the raw ID blocks.",
+      "files": {
+        "exe": {
+          "path": "V1.0.2/VDS-USB.exe",
+          "size": 108032,
+          "sha256": "e35c542617dd15db01ea36e37a2970fe3f5ecef6b00a8a80c237505f554e2231"
+        }
+      }
+    },
     {
       "version": "1.0.1",
       "channel": "stable",

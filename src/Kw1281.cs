@@ -86,20 +86,41 @@ namespace VdsUsb
 
     class ControlUnitId
     {
-        public List<string> Text = new List<string>();
+        public List<string> Text = new List<string>();      // text blocks in order, as received
+        public List<byte[]> Raw = new List<byte[]>();       // every identification block, for reports
         public bool HasCoding;
         public bool ExtendedCoding;   // 5-byte variant -> 15-bit coding sent with an extra byte
         public int Coding;
         public long Wsc;
 
+        // Same layout as VDS-PRO: text blocks 1-3 form the first 40-character line (part number +
+        // component), any further text blocks the second line.
+        string Join(int from, int to)
+        {
+            StringBuilder sb = new StringBuilder();
+            for (int i = from; i < to && i < Text.Count; i++) sb.Append(Text[i]);
+            string t = sb.ToString();
+            return t.Length > 40 ? t.Substring(0, 40) : t;
+        }
+        public string Line1 { get { return Join(0, 3); } }
+        public string Line2 { get { return Join(3, Text.Count); } }
+
         public string PartNumber { get { return Text.Count > 0 ? Text[0].Trim() : ""; } }
-        public string Component { get { return Text.Count > 1 ? string.Join(" ", Text.GetRange(1, Text.Count - 1).ToArray()).Trim() : ""; } }
+        public string Component
+        {
+            get
+            {
+                string l = Line1;
+                return Text.Count > 0 && l.Length > Text[0].Length ? l.Substring(Text[0].Length).Trim() : "";
+            }
+        }
 
         public override string ToString()
         {
             StringBuilder sb = new StringBuilder();
             sb.AppendLine("Part number : " + PartNumber);
             sb.AppendLine("Component   : " + Component);
+            if (Line2.Trim().Length > 0) sb.AppendLine("            : " + Line2.Trim());
             if (HasCoding)
             {
                 sb.AppendLine(string.Format("Coding      : {0:D5}", Coding));
@@ -204,13 +225,21 @@ namespace VdsUsb
             return id;
         }
 
+        static readonly Encoding Dos = Encoding.GetEncoding(437);   // modules send DOS characters (0x84 = ä)
+
         static void ParseIdBlock(ControlUnitId id, Block b)
         {
-            if (b.Title != 0xF6) return;
-            bool printable = true;
-            foreach (byte x in b.Data) if (x < 0x20 || x > 0x7E) { printable = false; break; }
-            if (printable) { id.Text.Add(Encoding.ASCII.GetString(b.Data)); return; }
-            // Coding block: data[0] skipped,
+            if (b.Title != 0xF6 || b.Data.Length == 0) return;
+            id.Raw.Add(b.Data);
+            if (b.Data[0] != 0x00)
+            {
+                // Text block (as VDS-PRO: any block not starting with 00 is text, umlauts included).
+                char[] c = Dos.GetString(b.Data).ToCharArray();
+                for (int k = 0; k < c.Length; k++) if (c[k] < ' ') c[k] = ' ';
+                id.Text.Add(new string(c));
+                return;
+            }
+            // Coding block: starts with 00, which is skipped.
             // 5 data bytes -> 15-bit coding (d1<<7 | d2>>1), 4 bytes -> 7-bit coding (d1>>1).
             byte[] d = b.Data;
             int i = 1;

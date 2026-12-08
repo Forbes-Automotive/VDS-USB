@@ -109,6 +109,14 @@ namespace VdsUsb
                 else
                     sb.AppendLine(string.Format("   {0,2}. {1}", i + 1, f[i]));
             }
+            // Newer modules answer some groups (e.g. 080) with plain text instead of values. VDS-PRO
+            // decodes those as values too; show the text underneath so it can be read.
+            if (b.Data.Length >= 12)
+            {
+                bool text = true;
+                foreach (byte x in b.Data) if (x < 0x20 || x > 0x7E) { text = false; break; }
+                if (text) sb.AppendLine("   text: \"" + Encoding.ASCII.GetString(b.Data) + "\"");
+            }
             return sb.ToString();
         }
 
@@ -119,7 +127,17 @@ namespace VdsUsb
             if (b.Data.Length >= 3)
             {
                 int v = (b.Data[1] << 8) | b.Data[2];
-                return string.Format("ANP {0,3} : {1,5} = ${2:X4}", b.Data[0], v, v);
+                string s = string.Format("ANP {0,3} : {1,5} = ${2:X4}", b.Data[0], v, v);
+                // As VDS-PRO: the channel answer can carry a measured-value block after the value
+                // (E7 = triples, decoded like group values; F4 = basic-setting bytes, shown raw).
+                if (b.Data.Length > 4 && (b.Data[3] == 0xE7 || b.Data[3] == 0xF4))
+                {
+                    byte[] rest = new byte[b.Data.Length - 4];
+                    Array.Copy(b.Data, 4, rest, 0, rest.Length);
+                    if (b.Data[3] == 0xE7) s += "   |  " + string.Join("  |  ", GroupFields(new Block(0, 0xE7, rest), 1, false));
+                    else s += "   |  " + HexBytes(rest);
+                }
+                return s;
             }
             return HexBytes(b.Data);
         }
