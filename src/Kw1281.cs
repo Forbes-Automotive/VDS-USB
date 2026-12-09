@@ -89,6 +89,7 @@ namespace VdsUsb
         public List<string> Text = new List<string>();      // text blocks in order, as received
         public List<byte[]> Raw = new List<byte[]>();       // every identification block, for reports
         public bool HasCoding;
+        public bool MoreData;         // bit 7 of a text block's first byte: the module has another ID page
         public bool ExtendedCoding;   // 5-byte variant -> 15-bit coding sent with an extra byte
         public int Coding;
         public long Wsc;
@@ -222,7 +223,18 @@ namespace VdsUsb
                 ParseIdBlock(id, b);
                 SendAck();
             }
+            ReadMoreIdPages(id);
             return id;
+        }
+
+        /// <summary>While a page flags more data, ask for the next one with another 00 request.</summary>
+        void ReadMoreIdPages(ControlUnitId id)
+        {
+            for (int page = 0; id.MoreData && page < 4; page++)
+            {
+                id.MoreData = false;
+                foreach (Block b in Exchange(0x00, null, false)) ParseIdBlock(id, b);
+            }
         }
 
         static readonly Encoding Dos = Encoding.GetEncoding(437);   // modules send DOS characters (0x84 = ä)
@@ -234,7 +246,11 @@ namespace VdsUsb
             if (b.Data[0] != 0x00)
             {
                 // Text block (as VDS-PRO: any block not starting with 00 is text, umlauts included).
-                char[] c = Dos.GetString(b.Data).ToCharArray();
+                // Bit 7 of the first byte flags "more ID data available" (the next page comes with
+                // another 00 request); it is not part of the text: B1 = '1' + flag.
+                byte[] t = (byte[])b.Data.Clone();
+                if (t[0] > 0x7F) { id.MoreData = true; t[0] &= 0x7F; }
+                char[] c = Dos.GetString(t).ToCharArray();
                 for (int k = 0; k < c.Length; k++) if (c[k] < ' ') c[k] = ' ';
                 id.Text.Add(new string(c));
                 return;
@@ -346,6 +362,7 @@ namespace VdsUsb
             List<Block> r = Exchange(0x00, null, false);
             ControlUnitId id = new ControlUnitId();
             foreach (Block b in r) ParseIdBlock(id, b);
+            ReadMoreIdPages(id);
             if (id.Text.Count > 0 || id.HasCoding) Id = id;
             return id;
         }
@@ -426,6 +443,7 @@ namespace VdsUsb
             List<Block> r = Exchange(0x10, d.ToArray(), false);
             ControlUnitId id = new ControlUnitId();
             foreach (Block b in r) ParseIdBlock(id, b);
+            ReadMoreIdPages(id);
             if (id.Text.Count > 0 || id.HasCoding) Id = id;
             return r;
         }

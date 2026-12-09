@@ -6,8 +6,8 @@ using System.Windows.Forms;
 [assembly: AssemblyDescription("KW1281 diagnostics for USB K-line cables (VDS-PRO rewrite)")]
 [assembly: AssemblyProduct("VDS-USB")]
 [assembly: AssemblyCompany("Forbes Automotive")]
-[assembly: AssemblyVersion("1.0.2.0")]
-[assembly: AssemblyFileVersion("1.0.2.0")]
+[assembly: AssemblyVersion("1.0.3.0")]
+[assembly: AssemblyFileVersion("1.0.3.0")]
 
 namespace VdsUsb
 {

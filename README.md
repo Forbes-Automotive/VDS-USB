@@ -287,6 +287,7 @@ Option bits in body modules (one-touch windows, comfort close, mirror fold and s
 
 | Version | Date | Changes |
 |---|---|---|
+| 1.0.3 | 2026-12-09 | Identification: bit 7 of a text block's first byte is the "more ID data" flag, not part of the text (the part number no longer starts with a stray character). Further ID pages are read with another ID request and shown on the second line |
 | 1.0.2 | 2026-12-08 | Identification read the VDS-PRO way: a block starting with `00` is the coding, everything else is text (umlauts no longer break the part number, coding and WSC). Adaptation channels show the values the module sends with them. Text-only groups (e.g. 080) are shown as text. Full dump lists the raw ID blocks |
 | 1.0.1 | 2026-12-07 | Login is remembered and sent again after a reconnect. Full dump carries on after a dropped link and always saves its report. Comfort/locking modules: login and serial EEPROM filled in, 8 bytes per read by default, clearer "refused" messages |
 | 1.0.0 | 2026-12-05 | First release. USB K-line cables, all the usual functions, measured values, memory dump, full module dump, raw block |

@@ -14,7 +14,7 @@ namespace VdsUsb
 {
     class MainForm : Form
     {
-        public const string Version = "1.0.2";
+        public const string Version = "1.0.3";
 
         readonly Config cfg;
         readonly Worker worker;

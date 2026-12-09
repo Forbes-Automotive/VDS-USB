@@ -1,7 +1,20 @@
 {
   "product": "VDS-USB",
-  "latest": "1.0.2",
+  "latest": "1.0.3",
   "releases": [
+    {
+      "version": "1.0.3",
+      "channel": "stable",
+      "date": "2026-12-09",
+      "notes": "Identification: bit 7 of a text block's first byte is the 'more ID data' flag, not text, so the part number no longer starts with a stray character. Further ID pages are read and shown on the second line.",
+      "files": {
+        "exe": {
+          "path": "V1.0.3/VDS-USB.exe",
+          "size": 108544,
+          "sha256": "ba09129a65b0a5749c9aa37135acefe66223d104337f830c286b7de769b10a53"
+        }
+      }
+    },
     {
       "version": "1.0.2",
       "channel": "stable",
