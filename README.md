@@ -69,6 +69,9 @@ with any USB K-line cable, on any Windows 10 or 11 PC.
 | 20–27 | Memory | RAM, ROM and EEPROM read, EEPROM write, user function, cyclic RAM read |
 | **30** | **Memory dump** | Saves a ROM/EEPROM/RAM range to a `.bin` file (new) |
 | **31** | **Full module dump** | Everything the module will give, in one folder (new) |
+| **40** | **Cluster patches** | VDO cluster (VWK503MH, ROM id 00AE): tick fast needle sweep, clock + welcome text over CAN (comfort, powertrain or both) and key learning without an engine ECU; the matching patch is written to EEPROM $04F6-$07FF with a backup first (new) |
+| **41** | **Cluster key learning** | Same cluster: check the key-learning gate or learn 1-8 keys with the SKC (typed, or taken from an EEPROM dump) (new) |
+| **42** | **Comfort and door settings** | Comfort module 1C0959799 (address 46) and its front door modules: locking, alarm/horn/flash, convenience open/close and mirror options as checkboxes; shows the exact bytes, backs up, writes and reads back (new) |
 | **99** | **Raw block** | Send any command by hand (new) |
 
 ### Measured Values
@@ -171,6 +174,8 @@ If the connection fails, the trace at the bottom shows how far it got:
 | `No sync byte 0x55` | Wrong address, wrong baud rate, or that module isn't fitted. The baud list is tried in turn |
 | `Wrong complement` / `Echo mismatch` | Timing or noise: set the FTDI latency to 1 ms. Raise `t_r6` a little |
 | `Timeout waiting for block start` | The module stopped answering: usually a long pause, or the ignition went off |
+| `The K-line is held low` | No 12 V on the K-line (ignition off, cable not seated, OBD socket fuse), or a module is pulling the line down |
+| `Another tester is on the K-line` | Something else on the line keeps sending 5-baud wake-ups, and every session drops when it does. VDS-USB times its wake-ups into the gaps, so short jobs work; for long dumps, find and disconnect it. A cluster immobiliser looking for an engine ECU that isn't there (standalone ECU) does this |
 
 > **Baud rate:** the DOS version measured the speed from the sync byte's bit timing. A USB cable can't do that, so
 > VDS-USB tries `BaudTry_1…6` in turn (9600, 10400, 4800 by default). If a module only connects at an unusual speed,
@@ -210,6 +215,55 @@ Option bits in body modules (one-touch windows, comfort close, mirror fold and s
 
 ---
 
+## Cluster Patches (40) And Key Learning (41)
+
+For the VDO cluster with software VWK503MH (ROM id 00AE, e.g. 3B0920929A). Connect to address `17`, pick 40 and tick:
+
+| Option | What it does |
+|---|---|
+| Fast needle sweep | Needles and warning LEDs sweep at ignition-on with no wait (gauges live after about 1.7 s, real warnings not hidden). After the power was cut, the sweep follows the needle homing at once instead of the ROM's slow 1.9 s creep |
+| Clock over CAN | The cluster takes the time from a CAN frame (comfort ID `$6E7` at 100 kbit/s, powertrain `$6C0` at 500 kbit/s, or both) |
+| Welcome at ignition-on | Your text, 6 characters in the odometer row and 4 in the clock (7-segment letters). With the sweep ticked it shows only while the needles sweep (3 s at ignition-on without the sweep), and is cleared at ignition-off. On the Passat-type cluster the 6-character display is the mileage one |
+| Key learning without engine ECU | Opens the cluster's key-learning gate when no engine ECU answers, and keeps it open whatever else is loaded |
+
+The label under the options shows the image that will be written, its size, its patch slots (the cluster has 6) and its
+SHA. Run (F5) unlocks the cluster, backs up $04F6-$07FF to the dumps folder, switches the old patch off, writes and reads
+back every byte, and writes the checksum last: a stopped upload leaves the cluster on stock code. **Then pull the cluster
+fuse (or the battery) for about 10 s**: the patch loads only at a CPU reset. "Restore backup..." puts a saved backup back,
+"Switch all patches off" returns the cluster to stock.
+
+Function 41 logs in with the SKC once (a wrong code counts toward the cluster's lock-out), reads adaptation channel 21 and
+tests it ("Check gate"). "Learn keys" saves the key count; then switch the ignition on with each key in turn.
+
+Every image is built and checked offline by `tools/re/cluster_re/export_app_images.py` (loader rules and a 65C02
+emulator run of each feature) and stored in `src/ClusterImages.cs`.
+
+## Comfort And Door Settings (42)
+
+For the Golf/Bora Mk4 comfort module 1C0959799 (address `46`) and the door modules behind it. Connect to `46` with the
+ignition on, pick 42 and Run (F5): the page logs in (19283), reads the option bytes and ticks what is on now. Only bits
+whose effect was read from the module's own firmware are offered; hover over an option for the byte and bit. "(M)" means
+the code path is clear but the real-world name is inferred.
+
+| Group | Options |
+|---|---|
+| Locking | Auto-lock when driving off (ch 3), auto-unlock when the key is pulled (ch 4), deadlock (SAFE), boot button opens the boot |
+| Alarm, horn and lights | Alarm armed on lock (ch 5), horn on lock / unlock (ch 7 / 6), indicators flash on lock / unlock (ch 9 / 8) |
+| Windows and convenience | Convenience open/close, by holding the remote, and with the key in |
+| Mirrors | Heated mirrors (with the rear window heater), mirror fold with the selector (folding mirrors only), passenger mirror adjusts with the driver's |
+
+"Apply changes..." lists every byte it will write (old -> new) and every adaptation channel it will save, and asks first.
+It then reads the car again and writes nothing if the values differ from that list, backs up the whole CCM EEPROM (and each
+door it touches) to the dumps folder, and reads back every byte. Options with an adaptation channel are saved through the
+channel. The other CCM bits are written to all three copies (lowest first, so a stopped write still leaves a valid vote),
+and the CCM is then made to reload them by saving channel 7 again with its current value. **Door options take effect after
+the door restarts** (pull its fuse or the battery for about 10 s): the doors read their coding only at power-up.
+"Restore backup..." puts back the bytes this page manages from a backup it made.
+
+Bit meanings: `tests/rea/ccm_features.md` and `tests/rea/door_fs.md`.
+
+---
+
 ## Settings
 
 **Configuration** opens every setting with its description, and saves to `VDS-USB.cfg` next to the exe in VD.CFG format:
@@ -245,6 +299,9 @@ Option bits in body modules (one-touch windows, comfort close, mirror fold and s
 | [`src/MeasuredValueFormulas.cs`](src/MeasuredValueFormulas.cs) | Measured-value types and their units |
 | [`src/Dumper.cs`](src/Dumper.cs) | Memory dumps and the full module dump |
 | [`src/MainForm.cs`](src/MainForm.cs) | The window |
+| [`src/VdoCluster.cs`](src/VdoCluster.cs), [`src/ClusterImages.cs`](src/ClusterImages.cs) | VDO cluster unlock, patch upload, key learning; the patch images (generated) |
+| [`src/ComfortSettings.cs`](src/ComfortSettings.cs) | Comfort module and door option bits, read / write / reload / restore (function 42) |
+| [`src/VdoKey.cs`](src/VdoKey.cs), [`src/VdoCodes.cs`](src/VdoCodes.cs) | VDO cluster seed/key and unlock codes, from kw1281test (MIT, see [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)) |
 | [`src/Worker.cs`](src/Worker.cs) | The background thread that owns the cable and sends keep-alives |
 | [`src/Config.cs`](src/Config.cs) | Settings in VD.CFG format |
 | [`src/Format.cs`](src/Format.cs), [`src/ProtocolLog.cs`](src/ProtocolLog.cs), [`src/Tables.cs`](src/Tables.cs), [`src/Timing.cs`](src/Timing.cs) | Text output, log file, menus, 1 ms timing |
@@ -270,6 +327,7 @@ Option bits in body modules (one-touch windows, comfort close, mirror fold and s
 |---|---|
 | **VDS-PRO** by Glindemann Marketingservice (1998) | The example this program follows: its functions, numbering, settings and screen layout |
 | [blafusel.de – KW1281](https://www.blafusel.de/obd/obd2_kw1281.html) | Florian Schäffer's write-up of the KW1281 protocol (German) |
+| [kw1281test](https://github.com/gmenounos/kw1281test) by Greg Menounos (MIT) | VDO cluster seed/key and unlock codes (`src/VdoKey.cs`, `src/VdoCodes.cs`); licence in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) |
 
 ## Related Reading
 
@@ -287,6 +345,8 @@ Option bits in body modules (one-touch windows, comfort close, mirror fold and s
 
 | Version | Date | Changes |
 |---|---|---|
+| 1.1.0 | 2026-12-12 | **Comfort and door settings (42)**: comfort module and front-door options as checkboxes, from bits read in the firmware; exact-byte confirmation, backup, triple-copy write order, CCM reload and read-back. **Cluster patches (40)** and **cluster key learning (41)** for the VDO VWK503MH cluster: fast needle sweep, clock and welcome text over comfort or powertrain CAN, key learning without an engine ECU, as checkboxes; backup, safe write order and read-back as tested on the car. VDO seed/key and unlock codes from kw1281test (MIT) |
+| 1.0.4 | 2026-12-11 | Car test fixes (Golf Mk4: 1C0959799B comfort module, 3B0920929A cluster). Connect reads only the module's own ID; function 01 wakes the module again and reads every further ID page (comfort module: all four door modules; cluster: VIN + immobiliser ID). 1.0.3 read them on connect, and a dropped link on any page failed the whole connect; a page that fails now re-opens the link and keeps what was read. Each ID page on its own line. Umlauts in the HD44780 codes modules send for the 1551/1552 display (E1 ä, EF ö, F5 ü, E2 ß). The K-line is checked before each wake-up: "held low" is reported as such instead of "no sync byte", and recovery waits up to 3 min for it. **Another tester on the line** (e.g. a cluster immobiliser that keeps waking a missing engine ECU) is detected from its line breaks and wake-ups are started in its gaps. Memory dumps: bytes lost to a dropped link are retried and listed as LOST in the .map, apart from REFUSED (NAK); a short answer carries on from the first byte not sent |
 | 1.0.3 | 2026-12-09 | Identification: bit 7 of a text block's first byte is the "more ID data" flag, not part of the text (the part number no longer starts with a stray character). Further ID pages are read with another ID request and shown on the second line |
 | 1.0.2 | 2026-12-08 | Identification read the VDS-PRO way: a block starting with `00` is the coding, everything else is text (umlauts no longer break the part number, coding and WSC). Adaptation channels show the values the module sends with them. Text-only groups (e.g. 080) are shown as text. Full dump lists the raw ID blocks |
 | 1.0.1 | 2026-12-07 | Login is remembered and sent again after a reconnect. Full dump carries on after a dropped link and always saves its report. Comfort/locking modules: login and serial EEPROM filled in, 8 bytes per read by default, clearer "refused" messages |

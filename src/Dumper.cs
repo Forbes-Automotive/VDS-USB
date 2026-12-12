@@ -15,6 +15,7 @@ namespace VdsUsb
         readonly Kw1281 s;
         readonly Config cfg;
         public Action<string> Progress;      // text line
+        public Func<int, int, List<Block>> CustomRead;   // (address, count) -> answer; null = standard memory read
         public Func<bool> Cancelled;
 
         public Dumper(Kw1281 session, Config cfg) { s = session; this.cfg = cfg; }
@@ -59,11 +60,17 @@ namespace VdsUsb
         }
 
         /// <summary>Read [start, end] inclusive. Returns bytes; okMap[i] says whether byte i was read.</summary>
+        /// <summary>After ReadRange: bytes not read because the link dropped (not refused by the module).</summary>
+        public bool[] LostMap;
+        bool lastLost;                       // TryRead returned null because of a link drop, not a NAK
+
         public byte[] ReadRange(byte title, int start, int end, out bool[] okMap)
         {
             int total = end - start + 1;
             byte[] buf = new byte[total];
             okMap = new bool[total];
+            bool[] lost = new bool[total];
+            LostMap = lost;
             for (int i = 0; i < total; i++) buf[i] = 0xFF;
             int chunk = Math.Max(1, cfg.MemChunk);
             int addr = start;
@@ -73,21 +80,29 @@ namespace VdsUsb
             {
                 if (Stop()) { P("Stopped by user."); break; }
                 int n = Math.Min(chunk, end - addr + 1);
+                int adv = n;
                 try
                 {
                     byte[] got = TryRead(title, addr, n);
-                    if (got == null && n > 1)
+                    if (got == null && lastLost)
+                    {
+                        for (int k = 0; k < n; k++) lost[addr + k - start] = true;     // retried at the end
+                    }
+                    else if (got == null && n > 1)
                     {
                         // refused as a whole - try byte by byte so we keep what is readable
                         for (int k = 0; k < n; k++)
                         {
                             byte[] one = TryRead(title, addr + k, 1);
                             if (one != null && one.Length > 0) { buf[addr + k - start] = one[0]; okMap[addr + k - start] = true; }
+                            else if (lastLost) lost[addr + k - start] = true;
                         }
                     }
                     else if (got != null)
                     {
                         for (int k = 0; k < n && k < got.Length; k++) { buf[addr + k - start] = got[k]; okMap[addr + k - start] = true; }
+                        // A short answer (fewer bytes than asked for): carry on from the first byte not sent.
+                        if (got.Length > 0 && got.Length < n) adv = got.Length;
                     }
                 }
                 catch (KLineException ex)
@@ -97,7 +112,7 @@ namespace VdsUsb
                     P(string.Format("Link lost at ${0:X4}: {1}", addr, ex.Message));
                     break;
                 }
-                addr += n;
+                addr += adv;
                 int pct = (int)((long)(addr - start) * 100 / total);
                 if (pct != lastPct)
                 {
@@ -107,16 +122,35 @@ namespace VdsUsb
                     P(string.Format("{0} ${1:X4}  {2,3}%   {3:F0} s left", TitleFileTag(title), Math.Min(addr, end), pct, eta));
                 }
             }
+            // Second pass: bytes lost to a dropped link (another tester on the line, a glitch) are
+            // asked for again one at a time, up to three rounds.
+            for (int round = 0; round < 3 && Aborted == null && !Stop(); round++)
+            {
+                int todo = 0;
+                foreach (bool l in lost) if (l) todo++;
+                if (todo == 0) break;
+                P(string.Format("Retrying {0} byte(s) lost to link drops (round {1})...", todo, round + 1));
+                for (int i = 0; i < total && !Stop(); i++)
+                {
+                    if (!lost[i]) continue;
+                    byte[] one;
+                    try { one = TryRead(title, start + i, 1); }
+                    catch (KLineException ex) { Aborted = ex.Message; break; }
+                    if (one != null && one.Length > 0) { buf[i] = one[0]; okMap[i] = true; lost[i] = false; }
+                    else if (!lastLost) lost[i] = false;          // now a real refusal
+                }
+            }
             return buf;
         }
 
         byte[] TryRead(byte title, int addr, int n)
         {
+            lastLost = false;
             for (int attempt = 0; attempt < 2; attempt++)
             {
                 List<Block> r;
-                try { r = s.ReadMemory(title, addr, n); failsInRow = 0; }
-                catch (KLineException ex) { Recover(string.Format("{0} ${1:X4}", TitleFileTag(title), addr), ex); continue; }
+                try { r = CustomRead != null ? CustomRead(addr, n) : s.ReadMemory(title, addr, n); failsInRow = 0; lastLost = false; }
+                catch (KLineException ex) { lastLost = true; Recover(string.Format("{0} ${1:X4}", TitleFileTag(title), addr), ex); continue; }
                 List<byte> data = new List<byte>();
                 bool nak = false;
                 foreach (Block b in r)
@@ -139,18 +173,23 @@ namespace VdsUsb
             // .map: readable / refused ranges
             StringBuilder sb = new StringBuilder();
             sb.AppendLine("# " + baseName + ".bin  base address $" + start.ToString("X4") + "  (file offset 0 = $" + start.ToString("X4") + ")");
-            sb.AppendLine("# refused bytes are 0xFF in the .bin");
+            sb.AppendLine("# bytes not read are 0xFF in the .bin. REFUSED = the module said no (NAK);");
+            sb.AppendLine("# LOST = the link dropped and a retry did not get it either (read it again)");
+            bool[] lost = LostMap != null && LostMap.Length == ok.Length ? LostMap : null;
+            Func<int, int> st = k => ok[k] ? 0 : (lost != null && lost[k] ? 2 : 1);
+            string[] names = { "read", "REFUSED", "LOST" };
             int i = 0;
-            int good = 0;
+            int good = 0, nLost = 0;
             while (i < ok.Length)
             {
                 int j = i;
-                while (j < ok.Length && ok[j] == ok[i]) j++;
-                sb.AppendLine(string.Format("${0:X4}-${1:X4}  {2}", start + i, start + j - 1, ok[i] ? "read" : "REFUSED"));
+                while (j < ok.Length && st(j) == st(i)) j++;
+                sb.AppendLine(string.Format("${0:X4}-${1:X4}  {2}", start + i, start + j - 1, names[st(i)]));
                 if (ok[i]) good += j - i;
+                if (st(i) == 2) nLost += j - i;
                 i = j;
             }
-            sb.AppendLine(string.Format("# {0} of {1} bytes read", good, ok.Length));
+            sb.AppendLine(string.Format("# {0} of {1} bytes read, {2} refused, {3} lost", good, ok.Length, ok.Length - good - nLost, nLost));
             File.WriteAllText(Path.ChangeExtension(bin, ".map"), sb.ToString());
             return bin;
         }

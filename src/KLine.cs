@@ -5,6 +5,7 @@
 // for the 5-baud address bits, normal reads and writes for everything else. Default modem lines
 // (RTS on, DTR off) suit common K-line interfaces.
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.IO.Ports;
 
@@ -13,6 +14,12 @@ namespace VdsUsb
     class KLineException : Exception
     {
         public KLineException(string msg) : base(msg) { }
+    }
+
+    /// <summary>The K-line stays low: no wake-up can work until it is released.</summary>
+    class LineLowException : KLineException
+    {
+        public LineLowException(string msg) : base(msg) { }
     }
 
     class KLine : IDisposable
@@ -32,7 +39,28 @@ namespace VdsUsb
             port.RtsEnable = rts;
             port.BreakState = false;
             port.DiscardInBuffer();
+            port.PinChanged += OnPin;
         }
+
+        // ---- breaks we did not make: another tester waking modules up on the same K-line
+        readonly List<double> foreignBreaks = new List<double>();
+        double ownBreakUntil;            // our own 5-baud BREAKs show up as break events too
+
+        void OnPin(object sender, SerialPinChangedEventArgs e)
+        {
+            if (e.EventType != SerialPinChange.Break) return;
+            double t = Timing.NowMs;
+            lock (foreignBreaks)
+            {
+                if (t < ownBreakUntil) return;
+                if (foreignBreaks.Count > 0 && t - foreignBreaks[foreignBreaks.Count - 1] < 50) return;
+                foreignBreaks.Add(t);
+                if (foreignBreaks.Count > 64) foreignBreaks.RemoveAt(0);
+            }
+        }
+
+        /// <summary>Times (Timing.NowMs) of line breaks this program did not cause, oldest first.</summary>
+        public double[] ForeignBreaks() { lock (foreignBreaks) return foreignBreaks.ToArray(); }
 
         public string PortName { get { return port.PortName; } }
 
@@ -43,6 +71,29 @@ namespace VdsUsb
         }
 
         public void Flush() { port.DiscardInBuffer(); }
+
+        /// <summary>
+        /// True if the K-line is idle high: one FF byte (just a start bit on the wire) must come back
+        /// as its own echo. False means the line is held low - no 12 V, or a module pulling it down
+        /// (or another tester sending a 5-baud address). Cables without echo: true.
+        /// </summary>
+        public bool LineFree()
+        {
+            if (!Echo) return true;
+            // Three tries: one sample can land on a stray edge. A slow line edge can turn the echoed
+            // FF into FE/FC, so any echo but 00 (a break) counts as "not held low".
+            for (int k = 0; k < 3; k++)
+            {
+                port.DiscardInBuffer();
+                port.Write(new byte[] { 0xFF }, 0, 1);
+                int e = Read(60);
+                Timing.WaitMs(5);
+                port.DiscardInBuffer();
+                if (e > 0) return true;
+                Timing.WaitMs(40);
+            }
+            return false;
+        }
 
         /// <summary>Send a 7-bit address at 5 baud (odd parity) by toggling BREAK. Blocks ~2 s.</summary>
         public void FiveBaudAddress(int address)
@@ -58,6 +109,7 @@ namespace VdsUsb
             for (int i = 0; i < 8; i++) low[i + 1] = ((b >> i) & 1) == 0;
 
             double t = Timing.NowMs;
+            lock (foreignBreaks) ownBreakUntil = t + 9 * 200.0 + 100;
             for (int i = 0; i < 9; i++)
             {
                 port.BreakState = low[i];

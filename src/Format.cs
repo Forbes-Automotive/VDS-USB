@@ -76,9 +76,7 @@ namespace VdsUsb
                         // 0x8D = text value: the rest of the block is the text (VDS-PRO FormatText8D)
                         byte[] rest = new byte[d.Length - i - 1];
                         Array.Copy(d, i + 1, rest, 0, rest.Length);
-                        StringBuilder t = new StringBuilder();
-                        foreach (byte x in rest) t.Append(x >= 0x20 && x < 0x7F ? (char)x : ' ');
-                        f.Add(t.ToString().Trim());
+                        f.Add(Kw1281.ModuleText(rest).Trim());
                         break;
                     }
                     f.Add(MeasuredValueFormulas.Format(d[i], d[i + 1], d[i + 2]).Trim());

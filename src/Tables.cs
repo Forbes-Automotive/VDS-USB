@@ -37,7 +37,7 @@ namespace VdsUsb
             "76 - Parking aid",
         };
 
-        // Function numbers are VDS-PRO's (and VAG 1551/1552's). 30/31 are new in VDS-USB.
+        // Function numbers are VDS-PRO's (and VAG 1551/1552's). 30/31 and 40-42 are new in VDS-USB.
         public static readonly string[] Functions = new string[]
         {
             "01 - Check control unit number",
@@ -61,6 +61,9 @@ namespace VdsUsb
             "27 - EEPROM (serial) write",
             "30 - Dump memory to .bin (ROM/EEPROM/RAM)",
             "31 - Full module dump (everything to a folder)",
+            "40 - Cluster patches (sweep, clock, welcome, keys)",
+            "41 - Cluster key learning (no engine ECU)",
+            "42 - Comfort and door settings (46)",
             "99 - Raw block (any title + data)",
         };
     }

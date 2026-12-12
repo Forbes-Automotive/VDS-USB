@@ -88,6 +88,8 @@ namespace VdsUsb
     {
         public List<string> Text = new List<string>();      // text blocks in order, as received
         public List<byte[]> Raw = new List<byte[]>();       // every identification block, for reports
+        public List<int> PageStart = new List<int> { 0 };   // index in Text where each ID page starts
+        public string PageError;      // set when a further ID page could not be read (link re-opened, pages so far kept)
         public bool HasCoding;
         public bool MoreData;         // bit 7 of a text block's first byte: the module has another ID page
         public bool ExtendedCoding;   // 5-byte variant -> 15-bit coding sent with an extra byte
@@ -104,7 +106,25 @@ namespace VdsUsb
             return t.Length > 40 ? t.Substring(0, 40) : t;
         }
         public string Line1 { get { return Join(0, 3); } }
-        public string Line2 { get { return Join(3, Text.Count); } }
+        public string Line2 { get { return Join(3, PageStart.Count > 1 ? PageStart[1] : Text.Count); } }
+
+        /// <summary>Further ID pages (one per 00 request after the first), one line each. Comfort
+        /// modules answer with one page per door module; clusters with the VIN + immobiliser ID.</summary>
+        public List<string> ExtraPages
+        {
+            get
+            {
+                List<string> p = new List<string>();
+                for (int k = 1; k < PageStart.Count; k++)
+                {
+                    int end = k + 1 < PageStart.Count ? PageStart[k + 1] : Text.Count;
+                    StringBuilder sb = new StringBuilder();
+                    for (int i = PageStart[k]; i < end; i++) sb.Append(Text[i]);
+                    if (sb.ToString().Trim().Length > 0) p.Add(sb.ToString().Trim());
+                }
+                return p;
+            }
+        }
 
         public string PartNumber { get { return Text.Count > 0 ? Text[0].Trim() : ""; } }
         public string Component
@@ -122,6 +142,8 @@ namespace VdsUsb
             sb.AppendLine("Part number : " + PartNumber);
             sb.AppendLine("Component   : " + Component);
             if (Line2.Trim().Length > 0) sb.AppendLine("            : " + Line2.Trim());
+            foreach (string p in ExtraPages) sb.AppendLine("            : " + p);
+            if (PageError != null) sb.AppendLine("            : (further ID pages not read: " + PageError + ")");
             if (HasCoding)
             {
                 sb.AppendLine(string.Format("Coding      : {0:D5}", Coding));
@@ -146,6 +168,7 @@ namespace VdsUsb
         public long LoginWsc;
         public Action<string, Block> OnBlock;   // ("TX"/"RX", block)
         public Action<string> OnInfo;
+        public Action AfterReconnect;            // e.g. a module-specific unlock that only lasts one session
 
         public Kw1281(KLine io, Config cfg) { Io = io; this.cfg = cfg; }
 
@@ -154,10 +177,114 @@ namespace VdsUsb
 
         // ---------------------------------------------------------------- connect
 
-        public ControlUnitId Connect(int address)
+        /// <summary>
+        /// Wake the module up and read its own identification. Further ID pages (a comfort module's
+        /// door modules, a cluster's VIN + immobiliser ID) are read on request with function 01
+        /// (ReadId): fewer blocks per connect, so the automatic test and reconnects stay short.
+        /// </summary>
+        public ControlUnitId Connect(int address) { return Connect(address, false); }
+
+        /// <summary>
+        /// The connection is made once the module's own ID page is in. Further pages (morePages) are
+        /// read afterwards: if one of them drops the link, the module is woken up again and the
+        /// pages read so far are kept.
+        /// </summary>
+        public ControlUnitId Connect(int address, bool morePages)
+        {
+            ControlUnitId id = WakeAndReadId(address, -1, 0);
+            if (morePages && id.MoreData) ReadMorePagesSafe(id);
+            return Id;
+        }
+
+        const int LineRecoverMs = 180000;    // how long a recovery waits for a held-low K-line
+        const string LineLowMsg = "The K-line is held low: no 12 V on it (ignition off, cable not seated), or a module is pulling it down";
+
+        /// <summary>Make sure the K-line is idle high before a wake-up. waitMs = 0: fail at once.</summary>
+        void WaitForLine(int waitMs)
+        {
+            if (Io.LineFree()) return;
+            if (waitMs <= 0) throw new LineLowException(LineLowMsg);
+            Info(string.Format("  K-line held low - waiting up to {0} s for it to be released...", waitMs / 1000));
+            double t0 = Timing.NowMs, end = t0 + waitMs;
+            while (Timing.NowMs < end)
+            {
+                Timing.WaitMs(2000);
+                if (Io.LineFree())
+                {
+                    Info(string.Format("  K-line released after {0:F0} s", (Timing.NowMs - t0) / 1000));
+                    Timing.WaitMs(1000);
+                    return;
+                }
+            }
+            throw new LineLowException(LineLowMsg + string.Format(" (still low after {0} s)", waitMs / 1000));
+        }
+
+        // ---------------------------------------------------------------- another tester on the line
+
+        public double ForeignPeriodMs;   // > 0: another tester wakes modules up every ForeignPeriodMs
+        bool foreignReported;
+
+        /// <summary>
+        /// Group foreign line breaks into bursts (one 5-baud address = 2 s of bits). Two or more recent
+        /// bursts 3-60 s apart = another tester polling the line. Its timer is not steady (it shifts
+        /// when it sees our traffic), so only the period and the latest burst are used.
+        /// </summary>
+        bool ForeignTester(out double lastBurst)
+        {
+            lastBurst = -1;
+            double[] br = Io.ForeignBreaks();
+            List<double> bursts = new List<double>();
+            foreach (double t in br)
+                if (Timing.NowMs - t < 65000 && (bursts.Count == 0 || t - bursts[bursts.Count - 1] > 2500)) bursts.Add(t);
+            if (bursts.Count < 2) { ForeignPeriodMs = 0; return false; }
+            List<double> d = new List<double>();
+            for (int i = 1; i < bursts.Count; i++) d.Add(bursts[i] - bursts[i - 1]);
+            d.Sort();
+            double p = d[d.Count / 2];
+            if (p < 3000 || p > 60000) { ForeignPeriodMs = 0; return false; }
+            ForeignPeriodMs = p;
+            lastBurst = bursts[bursts.Count - 1];
+            return true;
+        }
+
+        /// <summary>
+        /// If another tester is polling the line, start our wake-up just after one of its bursts:
+        /// a wake-up + ID needs about 5 s of quiet line. If that may not fit before its next burst,
+        /// wait for the burst to actually appear (not a prediction) and start 2.6 s after it began.
+        /// </summary>
+        void AvoidForeignTester()
+        {
+            double last;
+            if (!ForeignTester(out last)) return;
+            if (!foreignReported)
+            {
+                foreignReported = true;
+                Info(string.Format("  Another tester is on the K-line: it sends a 5-baud wake-up about every {0:F1} s and " +
+                    "every session is cut when it does. Wake-ups are timed into its gaps; unplug it for long reads.", ForeignPeriodMs / 1000));
+            }
+            double now = Timing.NowMs;
+            if (now < last + 2600) { Timing.WaitUntil(last + 2600); return; }         // a burst is on the line now
+            if (now + 5000 < last + ForeignPeriodMs * 0.9 - 700) return;               // enough quiet time left
+            double limit = now + ForeignPeriodMs * 1.5 + 2000;
+            Info("  waiting for the other tester's next wake-up to pass...");
+            while (Timing.NowMs < limit)
+            {
+                double[] br = Io.ForeignBreaks();
+                if (br.Length > 0 && br[br.Length - 1] > now)
+                {
+                    Timing.WaitUntil(br[br.Length - 1] + 2600);
+                    return;
+                }
+                Timing.WaitMs(20);
+            }
+        }
+
+        ControlUnitId WakeAndReadId(int address, int preferBaud, int waitLineMs)
         {
             Address = address & 0x7F;
-            int[] bauds = cfg.BaudList;
+            List<int> bl = new List<int>(cfg.BaudList);
+            if (preferBaud > 0) { bl.Remove(preferBaud); bl.Insert(0, preferBaud); }   // the rate that worked last time first
+            int[] bauds = bl.ToArray();
             int tries = Math.Max(1, cfg.ConnectRetries);
             string lastErr = "no answer";
             for (int attempt = 0; attempt < tries; attempt++)
@@ -169,6 +296,8 @@ namespace VdsUsb
                         Info(string.Format("Address ${0:X2} at {1} Bd (try {2}/{3})...", Address, baud, attempt + 1, tries));
                         Io.Baud = baud;
                         Timing.WaitMs(Ms(cfg.t_r0_usec));            // K-line idle before stimulation
+                        AvoidForeignTester();                        // another tester polling: go in its gap
+                        WaitForLine(waitLineMs);                     // throws (not retried) if it stays low
                         Io.FiveBaudAddress(Address);
                         WakeUp();
                         BaudUsed = baud;
@@ -178,6 +307,7 @@ namespace VdsUsb
                         Id = ReadIdBlocks();
                         return Id;
                     }
+                    catch (LineLowException) { Connected = false; throw; }   // no point trying other rates
                     catch (KLineException ex)
                     {
                         lastErr = ex.Message;
@@ -223,21 +353,73 @@ namespace VdsUsb
                 ParseIdBlock(id, b);
                 SendAck();
             }
-            ReadMoreIdPages(id);
             return id;
         }
 
         /// <summary>While a page flags more data, ask for the next one with another 00 request.</summary>
         void ReadMoreIdPages(ControlUnitId id)
         {
-            for (int page = 0; id.MoreData && page < 4; page++)
+            for (int page = 0; id.MoreData && page < 8; page++)
             {
                 id.MoreData = false;
-                foreach (Block b in Exchange(0x00, null, false)) ParseIdBlock(id, b);
+                List<Block> r = Exchange(0x00, null, false);
+                if (r.Count == 0 || r[0].IsNak) break;
+                id.PageStart.Add(id.Text.Count);
+                foreach (Block b in r) ParseIdBlock(id, b);
             }
         }
 
-        static readonly Encoding Dos = Encoding.GetEncoding(437);   // modules send DOS characters (0x84 = ä)
+        /// <summary>
+        /// Read further ID pages; if the link drops on one, wake the module up again (own ID page
+        /// only, login re-sent) and keep what was read. Throws only if the module can't be woken again.
+        /// </summary>
+        void ReadMorePagesSafe(ControlUnitId id)
+        {
+            try { ReadMoreIdPages(id); }
+            catch (KLineException ex)
+            {
+                int got = id.PageStart.Count - 1;           // further pages read before this one
+                id.PageError = string.Format("page {0}: {1} - run 01 again to read the rest", got + 2, ex.Message);
+                id.MoreData = false;
+                Info("  further ID page: " + ex.Message + " - waking the module up again");
+                bool relogin = LoggedIn;
+                int code = LoginCode;
+                long wsc = LoginWsc;
+                Connected = false;
+                Timing.WaitMs(Math.Max(Ms(cfg.t_rbmax_usec), 1500));
+                Io.Flush();
+                WakeAndReadId(Address, BaudUsed, LineRecoverMs);
+                if (relogin) { Info(string.Format("  login {0} sent again", code)); Login(code, wsc); }
+                if (AfterReconnect != null) AfterReconnect();
+            }
+            Id = id;
+        }
+
+        // Modules write ID text for the VAG 1551/1552 testers' HD44780 display: E1 = ä, EF = ö,
+        // F5 = ü, E2 = ß, DF = °. Other bytes above 7F are taken as DOS code page 437 (84 = ä).
+        static readonly Encoding Dos = Encoding.GetEncoding(437);
+
+        public static string ModuleText(byte[] t)
+        {
+            StringBuilder sb = new StringBuilder();
+            foreach (byte x in t)
+            {
+                switch (x)
+                {
+                    case 0xE1: sb.Append('\u00E4'); break;
+                    case 0xEF: sb.Append('\u00F6'); break;
+                    case 0xF5: sb.Append('\u00FC'); break;
+                    case 0xE2: sb.Append('\u00DF'); break;
+                    case 0xDF: sb.Append('\u00B0'); break;
+                    default:
+                        if (x < 0x20) sb.Append(' ');
+                        else if (x < 0x7F) sb.Append((char)x);
+                        else sb.Append(Dos.GetString(new byte[] { x }));
+                        break;
+                }
+            }
+            return sb.ToString();
+        }
 
         static void ParseIdBlock(ControlUnitId id, Block b)
         {
@@ -250,9 +432,7 @@ namespace VdsUsb
                 // another 00 request); it is not part of the text: B1 = '1' + flag.
                 byte[] t = (byte[])b.Data.Clone();
                 if (t[0] > 0x7F) { id.MoreData = true; t[0] &= 0x7F; }
-                char[] c = Dos.GetString(t).ToCharArray();
-                for (int k = 0; k < c.Length; k++) if (c[k] < ' ') c[k] = ' ';
-                id.Text.Add(new string(c));
+                id.Text.Add(ModuleText(t));
                 return;
             }
             // Coding block: starts with 00, which is skipped.
@@ -357,14 +537,25 @@ namespace VdsUsb
 
         // ---------------------------------------------------------------- functions
 
+        /// <summary>
+        /// Function 01. A 00 request in the middle of a session returns the module's NEXT ID page
+        /// (comfort module: the door modules one by one; cluster: VIN + immobiliser ID), not its own.
+        /// So the module is woken up again, which starts the pages from its own, and the further pages
+        /// are read from there (within the limit learnt if one of them knocked the module over).
+        /// A login is sent again afterwards.
+        /// </summary>
         public ControlUnitId ReadId()
         {
-            List<Block> r = Exchange(0x00, null, false);
-            ControlUnitId id = new ControlUnitId();
-            foreach (Block b in r) ParseIdBlock(id, b);
-            ReadMoreIdPages(id);
-            if (id.Text.Count > 0 || id.HasCoding) Id = id;
-            return id;
+            bool relogin = LoggedIn;
+            int code = LoginCode;
+            long wsc = LoginWsc;
+            End();
+            Timing.WaitMs(Math.Max(Ms(cfg.t_rbmax_usec), 1500));
+            Io.Flush();
+            ControlUnitId id = WakeAndReadId(Address, BaudUsed, LineRecoverMs);
+            if (id.MoreData) ReadMorePagesSafe(id);
+            if (relogin) { Info(string.Format("  login {0} sent again", code)); Login(code, wsc); }
+            return Id;
         }
 
         public List<Block> ReadFaults()
@@ -424,12 +615,17 @@ namespace VdsUsb
             Connected = false;
             Timing.WaitMs(Math.Max(Ms(cfg.t_rbmax_usec), 1500));        // let the module time out first
             Io.Flush();
-            Connect(Address);
+            // Own ID page only: further pages were read at Connect, and re-reading them on every
+            // link reset would only add another way for the reset to fail.
+            ControlUnitId keep = Id;
+            WakeAndReadId(Address, BaudUsed, LineRecoverMs);
+            if (keep != null && Id != null && keep.PartNumber == Id.PartNumber) Id = keep;
             if (relogin)
             {
                 Info(string.Format("  login {0} sent again", code));
                 Login(code, wsc);
             }
+            if (AfterReconnect != null) AfterReconnect();
         }
 
         public List<Block> Code(int coding, long wsc)
@@ -443,7 +639,7 @@ namespace VdsUsb
             List<Block> r = Exchange(0x10, d.ToArray(), false);
             ControlUnitId id = new ControlUnitId();
             foreach (Block b in r) ParseIdBlock(id, b);
-            ReadMoreIdPages(id);
+            id.MoreData = false;          // further pages only via function 01 (see ReadId)
             if (id.Text.Count > 0 || id.HasCoding) Id = id;
             return r;
         }
