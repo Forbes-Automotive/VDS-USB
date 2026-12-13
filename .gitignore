@@ -8,6 +8,5 @@ __pycache__/
 tools/re/
 tests/
 tools/kltest/*.exe
-docs/
 tools/
 *.mp4

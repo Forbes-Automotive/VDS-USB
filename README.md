@@ -260,7 +260,25 @@ and the CCM is then made to reload them by saving channel 7 again with its curre
 the door restarts** (pull its fuse or the battery for about 10 s): the doors read their coding only at power-up.
 "Restore backup..." puts back the bytes this page manages from a backup it made.
 
-Bit meanings: `tests/rea/ccm_features.md` and `tests/rea/door_fs.md`.
+Bit meanings: the comfort module and door sections of [`docs/02_reverse_engineering.md`](docs/02_reverse_engineering.md).
+
+## How The Patches Work
+
+Every patch is written out as pseudocode in [`docs/05_patch_pseudocode.md`](docs/05_patch_pseudocode.md): what it
+hooks, what it keeps in RAM, step-by-step logic with the real addresses in comments, its limits, and whether it has
+been proven on a car.
+
+| Patch | Module | Hook | Proven on a car? |
+|---|---|---|---|
+| Fast needle sweep | cluster | stepper dispatcher + lamp task, every 25 ms | yes |
+| Clock over CAN | cluster | one CAN receive handler pointer + lamp task | not yet |
+| Welcome text | cluster | display-block send routine | built-in text yes, CAN frames not yet |
+| Comfort slot keeper | cluster | lamp task: keeps the comfort receive slot on our ID | slot restored, handler not yet |
+| Key learning without engine ECU | cluster | one ROM byte (`CLC` → `SEC` in the channel-21 gate) | not yet |
+| Fold mirrors on lock / unfold on unlock | driver's door | the door's EEPROM patch hook, every 2 ms | not yet |
+| CCM code hook (pin finder, then leaving-home lighting) | comfort module | the CCM's EEPROM code hook ($1103 bit 4) | not yet |
+
+The page also lists where older notes in `docs/` and `tests/` disagree with the current build scripts.
 
 ---
 
@@ -289,6 +307,21 @@ Bit meanings: `tests/rea/ccm_features.md` and `tests/rea/door_fs.md`.
 | `DumpFolder` | | Where dumps go. Empty = `Dumps` next to the exe |
 
 ---
+
+## Documentation
+
+| Document | What |
+|---|---|
+| [`README.md`](README.md) | This page: what VDS-USB does, setup, functions and patches |
+| [`docs/01_reads_and_firmware.md`](docs/01_reads_and_firmware.md) | Golf Mk4 K-line diagnostics on the car: what was read and how, the read-only guard, memory dumps per module, the door units, VDS-USB 1.0.4 fixes |
+| [`docs/02_reverse_engineering.md`](docs/02_reverse_engineering.md) | Reverse engineering of the VDO cluster, the comfort module and the door units: memory maps, the immobiliser, the patch loaders, option bits |
+| [`docs/03_cluster_immo_hardware_fix.md`](docs/03_cluster_immo_hardware_fix.md) | Turning the cluster immobiliser off in hardware (3B0920929A, VDO V04), for cars with a standalone engine ECU |
+| [`docs/04_airlift_can_display_clock.md`](docs/04_airlift_can_display_clock.md) | Cluster clock and welcome text over CAN from the AirLift controller: images, wiring, frames, timing, bench test |
+| [`docs/05_patch_pseudocode.md`](docs/05_patch_pseudocode.md) | Every patch as pseudocode, with its hooks, limits and car-test status |
+| [`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md) | Licence of the kw1281test code used for the VDO seed/key |
+
+Sensitive values (SKC, secrets, VINs, key and immobiliser IDs) are given by address only. The raw dumps, logs and
+analysis tools mentioned in the documents stay local and are not in this repository.
 
 ## Project Layout
 
