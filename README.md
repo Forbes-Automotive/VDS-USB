@@ -38,6 +38,26 @@ VDS-USB is a new Windows program that works the same way, as a single `.exe` for
 
 ---
 
+## The Golf Mk4 Projects
+
+VDS-USB grew out of work on one Golf Mk4 (VDO cluster 3B0920929A, comfort module 1C0959799B, four door modules). Each
+piece has its own page in [`docs/`](docs); this is the map.
+
+| Project | In One Line | Status | Read |
+|---|---|---|---|
+| Reading the modules | What each module gives over K-line, memory dumps, the read-only guard | done | [01](docs/01_reads_and_firmware.md) |
+| How the modules work | Memory maps, the immobiliser, the patch loaders, option bits for the cluster, comfort module and doors | done | [02](docs/02_reverse_engineering.md) |
+| Cluster immobiliser off | A hardware fix for cars with a standalone engine ECU | done | [03](docs/03_cluster_immo_hardware_fix.md) |
+| Fast needle sweep | Needles and warning LEDs sweep at ignition-on, gauges live after ~1.7 s | **on the car** | [05 §1.1](docs/05_patch_pseudocode.md) |
+| Clock and welcome text over CAN | The AirLift sets the cluster clock and shows your text at ignition-on | on the car, CAN side not proven | [04](docs/04_airlift_can_display_clock.md) |
+| Key learning without an engine ECU | Learn keys on a car with an aftermarket ECU | on the car, not yet checked | [05 §1.9](docs/05_patch_pseudocode.md) |
+| **Cluster gauges and wheel controls** | Live gauges on both LCDs (ECU, Haldex, air), chosen with the steering wheel; the same buttons change the Haldex mode and move the air suspension | **written, not yet on a car** | [06](docs/06_cluster_gauges_and_wheel_controls.md) |
+| Mirror fold on lock | Driver's door module folds the mirrors on lock, unfolds on unlock | written, not yet on a car | [05 §2](docs/05_patch_pseudocode.md) |
+| Comfort and door settings | Locking, alarm, convenience and mirror options as checkboxes (function 42) | in the app | [below](#comfort-and-door-settings-42) |
+| Leaving-home lighting | The comfort module's spare alarm-horn output lights fogs, headlights or a Superb coming-home relay after unlock | pin finder ready, logic designed | [05 §3](docs/05_patch_pseudocode.md) |
+
+---
+
 ## Why Not Just Use A USB Adapter?
 
 That's the first thing to try with an old serial-port tool, and with VDS-PRO it doesn't work. Like many DOS
@@ -276,6 +296,7 @@ been proven on a car.
 | Comfort slot keeper | cluster | lamp task: keeps the comfort receive slot on our ID | slot restored, handler not yet |
 | Key learning without engine ECU | cluster | one ROM byte (`CLC` → `SEC` in the channel-21 gate) | not yet |
 | Fold mirrors on lock / unfold on unlock | driver's door | the door's EEPROM patch hook, every 2 ms | not yet |
+| Gauges (code loaded at power-up) | cluster | a loader in the image; the AirLift sends the gauge code over CAN after each power-up ([06](docs/06_cluster_gauges_and_wheel_controls.md)) | not yet |
 | CCM code hook (pin finder, then leaving-home lighting) | comfort module | the CCM's EEPROM code hook ($1103 bit 4) | not yet |
 
 The page also lists where older notes in `docs/` and `tests/` disagree with the current build scripts.
@@ -318,6 +339,7 @@ The page also lists where older notes in `docs/` and `tests/` disagree with the 
 | [`docs/03_cluster_immo_hardware_fix.md`](docs/03_cluster_immo_hardware_fix.md) | Turning the cluster immobiliser off in hardware (3B0920929A, VDO V04), for cars with a standalone engine ECU |
 | [`docs/04_airlift_can_display_clock.md`](docs/04_airlift_can_display_clock.md) | Cluster clock and welcome text over CAN from the AirLift controller: images, wiring, frames, timing, bench test |
 | [`docs/05_patch_pseudocode.md`](docs/05_patch_pseudocode.md) | Every patch as pseudocode, with its hooks, limits and car-test status |
+| [`docs/06_cluster_gauges_and_wheel_controls.md`](docs/06_cluster_gauges_and_wheel_controls.md) | Live gauges on the cluster LCDs and steering wheel controls (Haldex mode, air suspension) with the AirLift and MQB wheel controller: setup, pairing, what each item shows, frames, status |
 | [`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md) | Licence of the kw1281test code used for the VDO seed/key |
 
 Sensitive values (SKC, secrets, VINs, key and immobiliser IDs) are given by address only. The raw dumps, logs and

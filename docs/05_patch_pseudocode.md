@@ -20,6 +20,7 @@ inferred, **L** = guess. "Unproven" means it has not been seen working on a car.
 | Comfort slot keeper | cluster 17 | `canclock_build.py` | yes | slot restored on the car (16:34); handler still unproven |
 | Key-learning gate | cluster 17 | `cluster_re/add_gate.py`, `keylearn_build.py` | inside `_kl` images | gate not yet checked live |
 | Slot probe | cluster 17 | (test image) | yes | yes: **6 slots** |
+| Gauges (code loaded over CAN at power-up) | cluster 17 | `canclock_build.py` + `ext_build.py` (`_gx_kl`, 5C7A4F3E) | no | 21 emulator checks; see [`06_cluster_gauges_and_wheel_controls.md`](06_cluster_gauges_and_wheel_controls.md) |
 | Fold on lock / unfold on unlock | driver's door (via 46) | `door_re/foldlock_build.py` | no | no |
 | Pin finder (CCM code hook) | comfort module 46 | `ccm_re/ccmpatch_build.py` | no | no |
 
@@ -753,10 +754,19 @@ The code is never live while it is half-written.
 * The connector pin and the output stage type (high- or low-side) are still unknown: that is what this test finds.
 * **Not yet written to a car.**
 
-**Next: leaving-home lighting** (design only). Light on for N s after a remote unlock with the ignition off, off by
-default. A short tap of a remote button turns it on, and ignition on or a lock ends it. The boot-button hold event
-($6C bit 2) can light the rear too, even though the stock CCM does not count it as an unlock from sleep. It must fit
-in 94 bytes.
+**Next: leaving-home lighting** (design only, waiting for the pin finder's result).
+
+| Item | Design |
+|---|---|
+| When | after a remote unlock with the ignition off, for N s |
+| Default | **off**: a short tap of a remote button turns it on (the reverse can be chosen when building). A Mk4 has no light sensor, so the tap stands in for one |
+| Ends | ignition on, a lock, or the time running out |
+| Boot button | the boot-button hold event ($6C bit 2) can light the rear (e.g. number plate lights to light the ground behind the car), even though the stock CCM does not count it as an unlock from sleep |
+| What it drives | through a relay: front fogs or headlights, or the "coming home" input of a Skoda Superb 3U coming-home relay, which then lights the same lamps as its coming-home function |
+| Limits | one free port D pin on this car, so a separate rear output needs a relay split or another pin; all of it must fit in 94 bytes |
+
+The idea came from a Mk4 owner who had a similar patch from the same person as the mirror patches; it was never
+shared, so this one is written from our own reading of the CCM code.
 
 ---
 
